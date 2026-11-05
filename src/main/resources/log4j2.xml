@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    stdout es el canal del protocolo MCP (JSON-RPC); las logs SIEMPRE van a stderr.
+-->
+<Configuration status="ERROR">
+    <Appenders>
+        <Console name="StdErr" target="SYSTEM_ERR">
+            <PatternLayout pattern="%d{HH:mm:ss.SSS} [%t] %-5level %logger{36} - %msg%n"/>
+        </Console>
+    </Appenders>
+    <Loggers>
+        <Root level="info">
+            <AppenderRef ref="StdErr"/>
+        </Root>
+    </Loggers>
+</Configuration>
