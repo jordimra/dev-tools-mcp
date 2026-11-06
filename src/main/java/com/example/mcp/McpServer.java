@@ -56,7 +56,13 @@ public class McpServer {
             while ((line = reader.readLine()) != null) {
                 line = line.strip();
                 if (line.isEmpty()) continue;
-                handleMessage(line, sysErr);
+                try {
+                    handleMessage(line, sysErr);
+                } catch (Exception e) {
+                    // D-01 / R-05: ningún mensaje debe terminar el proceso.
+                    // Se loguea y se sigue sirviendo (spec protocolo-mcp).
+                    sysErr.println("[MCP] Error interno procesando mensaje: " + e);
+                }
             }
         } catch (IOException e) {
             sysErr.println("[MCP] Error leyendo stdin: " + e.getMessage());
@@ -79,9 +85,15 @@ public class McpServer {
 
         Object id     = req.get("id");     // null en notificaciones
         String method = (String) req.get("method");
-        Map<String, Object> params = req.containsKey("params")
-            ? (Map<String, Object>) req.get("params")
-            : Map.of();
+
+        // D-01 (P-10): 'params' debe ser un objeto JSON; si no, -32602.
+        Object rawParams = req.get("params");
+        if (rawParams != null && !(rawParams instanceof Map)) {
+            if (id != null) sendError(id, -32602, "Invalid params: 'params' debe ser un objeto JSON");
+            else log.println("[MCP] Notificación descartada (params inválidos): " + method);
+            return;
+        }
+        Map<String, Object> params = (Map<String, Object>) rawParams;
 
         if (method == null) {
             if (id != null) sendError(id, -32600, "Falta 'method'");
@@ -134,12 +146,21 @@ public class McpServer {
         sendResult(id, Map.of("tools", toolList));
     }
 
-    @SuppressWarnings("unchecked")
     private void handleToolsCall(Object id, Map<String, Object> params, PrintStream log) {
-        String toolName = (String) params.get("name");
-        Map<String, Object> arguments = params.containsKey("arguments")
-            ? (Map<String, Object>) params.get("arguments")
-            : Map.of();
+        Object rawName = params.get("name");
+        if (rawName != null && !(rawName instanceof String)) {
+            sendError(id, -32602, "Invalid params: 'name' debe ser un string");
+            return;
+        }
+        String toolName = (String) rawName;
+
+        // D-01 (P-09): 'arguments' debe ser un objeto JSON; si no, -32602.
+        Object rawArguments = params.get("arguments");
+        if (rawArguments != null && !(rawArguments instanceof Map)) {
+            sendError(id, -32602, "Invalid params: 'arguments' debe ser un objeto JSON");
+            return;
+        }
+        Map<String, Object> arguments = (Map<String, Object>) rawArguments;
 
         if (toolName == null) {
             sendError(id, -32602, "Falta 'name' en tools/call");

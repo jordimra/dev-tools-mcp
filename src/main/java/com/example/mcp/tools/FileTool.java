@@ -354,8 +354,7 @@ public class FileTool implements Tool {
 
         Pattern compiled = regex
             ? Pattern.compile(pat, Pattern.CASE_INSENSITIVE)
-            : Pattern.compile(Pattern.quote(pat).replace("\\*",".*").replace("\\?","."),
-                              Pattern.CASE_INSENSITIVE);
+            : Pattern.compile(globToRegex(pat), Pattern.CASE_INSENSITIVE);
 
         List<Path> found = new ArrayList<>();
         try {
@@ -426,6 +425,22 @@ public class FileTool implements Tool {
 
     private Path path(Map<String, Object> args) {
         return Path.of(req(args, "path"));
+    }
+
+    /**
+     * Convierte un patrón glob (`*`, `?`) a expresión regular (fix D-02).
+     * El resto de caracteres se tratan como literales.
+     */
+    private static String globToRegex(String glob) {
+        var sb = new StringBuilder();
+        for (char c : glob.toCharArray()) {
+            switch (c) {
+                case '*' -> sb.append(".*");
+                case '?' -> sb.append('.');
+                default  -> sb.append(Pattern.quote(String.valueOf(c)));
+            }
+        }
+        return sb.toString();
     }
 
     private String req(Map<String, Object> args, String key) {

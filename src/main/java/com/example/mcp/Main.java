@@ -25,6 +25,22 @@ public class Main {
             // Herramientas de utilidad (sin dependencias)
             .addTool(new EchoTool())
             .addTool(new SystemInfoTool())
+            .addTool(new DateTimeTool())  // now, convert, format, diff
+            .addTool(new EncodingTool())  // base64, url, hex, charset
+            .addTool(new HashTool())      // hash (MD5/SHA-1/SHA-256), hmac
+            .addTool(new CsvTool())       // read, filter, write
+            .addTool(new JsonTool())      // parse, format, jsonpath, validate
+            .addTool(new XmlTool())       // parse, format, xpath, validate (XSD)
+            .addTool(new PropertiesTool()) // .properties, .ini, .env: read, set, delete
+            .addTool(new DiffTool())       // compare, patch, apply (LCS, exacto)
+            .addTool(new TemplateTool())   // Mustache (subconjunto): render
+            .addTool(new ZipTool())        // create, list, extract (zip-slip safe)
+            .addTool(new GitTool())        // log, blame, diff, status, branch, stash
+            .addTool(new MavenTool())      // run, pom, deps (repo local)
+            .addTool(new ClipboardTool())  // get, set (PowerShell)
+            .addTool(new ProcessTool())    // list, kill, ports (tasklist/taskkill/netstat)
+            .addTool(new RegistryTool())   // list, get (solo lectura, reg query)
+            .addTool(new ServiceTool())    // list, start, stop (CIM/Start-Service)
 
             // Herramientas de desarrollo
             .addTool(new FileTool())       // read, write, append, delete, move, copy,
