@@ -16,6 +16,20 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     </properties>
 
+    <!--
+        JitPack — origen de FastOCR (com.github.andrestubbe).
+        Design D1 (aprobado 2026-11-08): se resuelve UNA vez (requiere red) para
+        que el artefacto quede en el repo Maven local (~/.m2) y el build
+        subsiguiente sea offline (`mvn -o package`). La restricción
+        «solo dependencias del repo local» se mantiene.
+    -->
+    <repositories>
+        <repository>
+            <id>jitpack.io</id>
+            <url>https://jitpack.io</url>
+        </repository>
+    </repositories>
+
     <dependencies>
         <!--
             SQLite JDBC — disponible en tu repositorio Maven empresarial.
@@ -48,6 +62,21 @@
             <groupId>org.apache.pdfbox</groupId>
             <artifactId>pdfbox</artifactId>
             <version>3.0.2</version>
+        </dependency>
+
+        <!--
+            FastOCR — OCR nativo Java/JVM (JNI sobre Windows.Media.Ocr), Windows 10/11 x86_64.
+            JUSTIFICACIÓN (design D1, requisito «no añadir dependencias runtime sin
+            justificación»): única vía para OCR local en Java/JVM sin binario Tesseract,
+            sin traineddata de 50 MB+ y sin API en la nube. MIT, Java 17+, empaqueta su
+            DLL nativa en el JAR y no tiene dependencias de runtime externas.
+            Windows-only: en otros SO la carga de la DLL falla y OcrTool devuelve
+            isError «SO no soportado» (design D3/D4).
+        -->
+        <dependency>
+            <groupId>com.github.andrestubbe</groupId>
+            <artifactId>FastOCR</artifactId>
+            <version>0.1.2</version>
         </dependency>
 
         <!--

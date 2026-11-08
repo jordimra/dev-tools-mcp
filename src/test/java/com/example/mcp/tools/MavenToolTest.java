@@ -37,7 +37,9 @@ class MavenToolTest {
         assertTrue(out.contains("junit-jupiter"), out);
         assertTrue(out.contains("test"), "scope test de junit: " + out);
         assertTrue(out.contains("maven-surefire-plugin"), "plugins: " + out);
-        assertTrue(out.contains("6 dependencia(s)"), out);
+        // add-ocr-tool (design D1): se añadió FastOCR como dependencia de runtime
+        assertTrue(out.contains("FastOCR"), out);
+        assertTrue(out.contains("7 dependencia(s)"), out);
         assertTrue(out.contains("2 plugin(s)"), out);
     }
 

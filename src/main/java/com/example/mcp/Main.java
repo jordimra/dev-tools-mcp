@@ -56,6 +56,7 @@ public class Main {
                                            // write_cell, write_range, create, info, find
             .addTool(new WordTool())       // extract_text, info, list_sections, read_tables,
                                            // search, replace_text, append_text, create
+            .addTool(new OcrTool())        // image, pdf, available (FastOCR, Windows-only)
             //
             // Añade tus herramientas aquí:
             // .addTool(new MiHerramienta())
