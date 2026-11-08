@@ -17,11 +17,11 @@ El servidor SHALL responder a `initialize` con `protocolVersion` `2025-06-18`, `
 - **THEN** el servidor responde igualmente con `2025-06-18` (comportamiento observado y congelado)
 
 ### Requirement: Enumeración de herramientas
-El servidor SHALL exponer en `tools/list` las 25 herramientas registradas (`echo`, `system_info`, `file`, `shell`, `markdown`, `sqlite`, `pdf`, `excel`, `word`, `git`, `maven`, `clipboard`, `diff`, `csv`, `xml`, `json`, `properties`, `process`, `registry`, `service`, `datetime`, `encoding`, `hash`, `template`, `zip`), cada una con `name`, `description` e `inputSchema`. (Línea base: diagnóstico §2.1, P-02; ampliación: propuesta add-tool-suite.)
+El servidor SHALL exponer en `tools/list` las 26 herramientas registradas (`echo`, `system_info`, `file`, `shell`, `markdown`, `sqlite`, `pdf`, `excel`, `word`, `git`, `maven`, `clipboard`, `diff`, `csv`, `xml`, `json`, `properties`, `process`, `registry`, `service`, `datetime`, `encoding`, `hash`, `template`, `zip`, `ocr`), cada una con `name`, `description` e `inputSchema`. (Línea base: diagnóstico §2.1, P-02; ampliación: propuesta add-tool-suite; ampliación: propuesta add-ocr-tool.)
 
 #### Scenario: tools/list tras el handshake
 - **WHEN** el cliente envía `tools/list`
-- **THEN** el resultado contiene un array `tools` con las 25 herramientas y su `inputSchema` (JSON Schema del objeto de argumentos)
+- **THEN** el resultado contiene un array `tools` con las 26 herramientas y su `inputSchema` (JSON Schema del objeto de argumentos)
 
 ### Requirement: Ping de salud
 El servidor SHALL responder a `ping` con un resultado vacío `{}`.
