@@ -1,0 +1,187 @@
+package com.example.mcp.tools;
+
+import com.example.mcp.JsonUtil;
+import com.example.mcp.Tool;
+import com.example.mcp.x86.ComImage;
+import com.example.mcp.x86.Instr;
+import com.example.mcp.x86.X86Decoder;
+import com.example.mcp.x86.dos.AhTracker;
+import com.example.mcp.x86.dos.DosFunctions;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Herramienta `annotate_dos_calls` (design D5/D9, spec com-annotate):
+ * localiza las `INT` del .COM por escaneo de bytes en crudo (pares
+ * {@code CD xx} y el byte {@code CC}=INT 3), independiente de la alineación
+ * del desensamblado (design D-08), y anota el vector y, cuando es
+ * determinable por análisis local del bloque (AH/AX), el número de función
+ * y su significado.
+ *
+ * <p>Limitación conocida (spec com-annotate): un {@code CC} dentro de datos
+ * puede reportarse como INT 3; no se añade heurística de clasificación
+ * código/datos en este cambio.
+ *
+ * <p>Los errores de entrada son {@link IllegalArgumentException}; el servidor
+ * los responde con {@code isError:true}.
+ */
+public class ComAnnotateTool implements Tool {
+
+    /** Terminadores de bloque básico (acotan la ventana de análisis local de AH). */
+    private static final Set<String> TERMINATORS =
+            Set.of("RET", "RETF", "JMP", "CALL", "HLT", "INT");
+
+    @Override
+    public String name() { return "annotate_dos_calls"; }
+
+    @Override
+    public String description() {
+        return "Anota las interrupciones DOS/BIOS (INT) de un ejecutable .COM: vector de " +
+               "interrupción y, cuando el número de función (AH/AX) es determinable por análisis " +
+               "local del mismo bloque, el número, su significado y la instrucción que fijó AH. " +
+               "Funciones cubiertas: INT 21h/10h/16h/2Ah/33h (tabla limitada; el resto → «función desconocida»).";
+    }
+
+    @Override
+    public Map<String, Object> inputSchema() {
+        return new LinkedHashMap<>(Map.of(
+            "type", "object",
+            "properties", new LinkedHashMap<>(Map.of(
+                "path",      Map.of("type", "string",
+                                    "description", "Ruta del .COM (alternativa a bytes_b64)"),
+                "bytes_b64", Map.of("type", "string",
+                                    "description", "Bytes del .COM en base64 (alternativa a path)"),
+                "origin",    Map.of("type", "integer", "description", "Defecto 256"),
+                "cpu",       Map.of("type", "string", "enum", List.of("8086", "80186", "v20"),
+                                    "description", "Defecto 8086")
+            )),
+            "required", List.of()
+        ));
+    }
+
+    @Override
+    public String execute(Map<String, Object> args) {
+        // Entrada común (path|bytes_b64, ≤64 KB, origin/cpu): lanza IAE
+        ComImage image = ComImage.load(args);
+
+        byte[] code = image.bytes();
+        List<Instr> all = decodeAll(image);
+
+        // INT alineadas en la secuencia de instrucciones (offset → índice)
+        Map<Integer, Integer> aligned = new HashMap<>();
+        for (int i = 0; i < all.size(); i++) {
+            if (all.get(i) instanceof Instr.Mnemo m && m.mnemo().equals("INT")) {
+                aligned.put(m.offset(), i);
+            }
+        }
+
+        // Detección por escaneo de bytes en crudo (design D-08): CD xx / CC,
+        // independiente de la alineación del desensamblado
+        List<Map<String, Object>> calls = new ArrayList<>();
+        for (int i = 0; i < code.length; i++) {
+            int b = code[i] & 0xFF;
+            int vector;
+            if (b == 0xCC) {
+                vector = 3;
+            } else if (b == 0xCD && i + 1 < code.length) {
+                vector = code[i + 1] & 0xFF;
+            } else {
+                continue;
+            }
+            calls.add(annotation(image, all, aligned.get(i), i, vector));
+        }
+
+        var out = new LinkedHashMap<String, Object>();
+        out.put("origin", image.origin());
+        out.put("cpu", image.cpu().label());
+        out.put("int_calls", calls);
+        return JsonUtil.toJson(out);
+    }
+
+    // -------------------------------------------------------------------------
+    // Helpers
+    // -------------------------------------------------------------------------
+
+    /**
+     * Anota una `INT` localizada en el offset de fichero {@code off}.
+     * Si la INT está alineada en la secuencia de instrucciones
+     * ({@code alignedIdx} != null), resuelve AH/AX por análisis local del
+     * bloque; si no lo está, la entrada figura con {@code determinable:false}
+     * sin fallar (design D-08).
+     */
+    private static Map<String, Object> annotation(ComImage image, List<Instr> all,
+                                                  Integer alignedIdx, int off, int vector) {
+        int abs = image.addressOf(off);
+        var e = new LinkedHashMap<String, Object>();
+        // D-10: off = offset en el fichero (0-based) · addr = origin + off
+        e.put("off", off);
+        e.put("addr", String.format("%04Xh", abs & 0xFFFF));
+        e.put("vector", String.format("%02Xh", vector));
+
+        if (alignedIdx == null) {
+            // INT en bytes crudos no alineada: AH/AX no resoluble localmente
+            e.put("function", null);
+            e.put("meaning", null);
+            e.put("ah", null);
+            e.put("ah_source", null);
+            e.put("determinable", false);
+            return e;
+        }
+
+        // Ventana: desde el último terminador anterior (inicio de bloque) hasta la INT
+        int windowStart = 0;
+        for (int j = alignedIdx - 1; j >= 0; j--) {
+            if (all.get(j) instanceof Instr.Mnemo tm && TERMINATORS.contains(tm.mnemo())) {
+                windowStart = j + 1;
+                break;
+            }
+        }
+        List<Instr> window = all.subList(windowStart, alignedIdx + 1);
+        AhTracker.Result ah = AhTracker.trace(window);
+
+        if (ah.determinable()) {
+            int fn = ah.ah();
+            e.put("function", String.format("%02Xh", fn));
+            String meaning = DosFunctions.meaning(vector, fn);
+            e.put("meaning", meaning != null ? meaning : "función desconocida");
+            e.put("ah", fn);
+            e.put("ah_source", ahSource(image, ah));
+            e.put("determinable", true);
+        } else {
+            e.put("function", null);
+            e.put("meaning", null);
+            e.put("ah", null);
+            e.put("ah_source", null);
+            e.put("determinable", false);
+        }
+        return e;
+    }
+
+    private static String ahSource(ComImage image, AhTracker.Result ah) {
+        int defAbs = image.addressOf(ah.defOffset());
+        String addr = String.format("%04Xh", defAbs & 0xFFFF);
+        if ("AH".equals(ah.defKind())) {
+            return "MOV AH," + String.format("%02Xh", ah.defImm()) + " @" + addr;
+        }
+        return "MOV AX," + String.format("%04Xh", ah.defImm()) + " @" + addr
+                + " (AH=" + String.format("%02Xh", ah.ah()) + ")";
+    }
+
+    /** Recorrido lineal completo de la imagen (desde el origen). */
+    private static List<Instr> decodeAll(ComImage image) {
+        byte[] code = image.bytes();
+        var out = new ArrayList<Instr>();
+        int pos = 0;
+        while (pos < code.length) {
+            Instr in = X86Decoder.decode(code, pos, image.cpu());
+            out.add(in);
+            pos += in.size();
+        }
+        return out;
+    }
+}

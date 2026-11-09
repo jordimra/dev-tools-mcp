@@ -57,6 +57,13 @@ public class Main {
             .addTool(new WordTool())       // extract_text, info, list_sections, read_tables,
                                            // search, replace_text, append_text, create
             .addTool(new OcrTool())        // image, pdf, available (FastOCR, Windows-only)
+
+            // Análisis de .COM de DOS (8088/8086/80186/NEC V20)
+            .addTool(new ComDisasmTool()) // disasm_com: listado lineal/recursivo
+            .addTool(new ComCfgTool())    // cfg_com: bloques básicos y grafo de control
+            .addTool(new ComAnnotateTool()) // annotate_dos_calls: anotación INT DOS/BIOS
+            .addTool(new ComStringTool())   // string_scan: cadenas $ / ASCII y referencias
+
             //
             // Añade tus herramientas aquí:
             // .addTool(new MiHerramienta())
