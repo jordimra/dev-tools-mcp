@@ -209,8 +209,9 @@ class X86DecoderTest {
         assertEquals("LEA", mnemo("8D 4E 04").mnemo());
         // r/m, inme sobre [BP] (mod=01 rm=110, disp8=0)
         assertEquals(List.of("[BP]", "41h"), ops(mnemo("C6 46 00 41")));
+        // GRP1 (80): mnemónico por campo reg del ModR/M; 46=reg000→ADD, rm110+mod01→[BP]
         assertEquals(List.of("[BP]", "01h"), ops(mnemo("80 46 00 01")));
-        assertEquals("CMP", mnemo("80 46 00 01").mnemo()); // 80 /0 [BP]
+        assertEquals("ADD", mnemo("80 46 00 01").mnemo()); // 80: GRP1 /0=ADD [BP],1
         assertEquals("PUSH", mnemo("FF 46 00").mnemo());   // FF /0 [BP]
         assertEquals("JMP", mnemo("FF 56 00").mnemo());    // FF /2 [BP]
         assertEquals("CALL", mnemo("FF 1D").mnemo());      // FF /3 [DI]
@@ -250,9 +251,11 @@ class X86DecoderTest {
         assertEquals("CMP", mnemo("38 C1").mnemo());
         assertEquals("ADC", mnemo("10 C1").mnemo());
         assertEquals("SBB", mnemo("18 C1").mnemo());
-        // 8 bits (op&2==0)
-        assertEquals(List.of("[BX+SI]", "AL"), ops(mnemo("00 00")));    // ADD [BX+SI],AL
-        assertEquals(List.of("AL", "[BX+SI]"), ops(mnemo("01 00")));    // ADD AL,[BX+SI]
+        // r/m destino: 00→8b, 01→16b · reg destino: 02→8b, 03→16b (mapa 8086)
+        assertEquals(List.of("[BX+SI]", "AL"), ops(mnemo("00 00")));    // ADD [BX+SI],AL (8b)
+        assertEquals(List.of("[BX+SI]", "AX"), ops(mnemo("01 00")));    // ADD [BX+SI],AX (16b)
+        assertEquals(List.of("AL", "[BX+SI]"), ops(mnemo("02 00")));    // ADD AL,[BX+SI] (8b, reg destino)
+        assertEquals(List.of("AX", "[BX+SI]"), ops(mnemo("03 00")));    // ADD AX,[BX+SI] (16b, reg destino)
     }
 
     @Test
@@ -471,12 +474,75 @@ class X86DecoderTest {
     }
 
     @Test
-    @DisplayName("PUSHF/POPF/PUSHA/POPA: 9C/9D/60/61 (válidas en 8086)")
+    @DisplayName("PUSHF/POPF: 9C/9D (8086) · PUSHA/POPA: 60/61 (80186+, DB en 8086)")
     void flagsAndAllRegs() {
         assertEquals("PUSHF", mnemo("9C").mnemo());
         assertEquals("POPF", mnemo("9D").mnemo());
-        assertEquals("PUSHA", mnemo("60").mnemo());
-        assertEquals("POPA", mnemo("61").mnemo());
+        // PUSHA/POPA son 80186+; en 8086 undefined (alias Jcc) → DB
+        expectDb("60", Cpu.CPU_8086);
+        expectDb("61", Cpu.CPU_8086);
+        assertEquals("PUSHA", mnemo186("60").mnemo());
+        assertEquals("POPA", mnemo186("61").mnemo());
+    }
+
+    @Test
+    @DisplayName("INC/DEC r16 (40-4F): 40→INC AX · 46→INC SI · 47→INC DI · 48→DEC AX · 4E→DEC SI · 4F→DEC DI")
+    void incDecReg() {
+        assertEquals("INC", mnemo("40").mnemo());
+        assertEquals(List.of("AX"), ops(mnemo("40")));
+        assertEquals("INC", mnemo("46").mnemo());
+        assertEquals(List.of("SI"), ops(mnemo("46")));      // prólogo MOONBUGS 0142
+        assertEquals("INC", mnemo("47").mnemo());
+        assertEquals(List.of("DI"), ops(mnemo("47")));      // prólogo MOONBUGS 0155
+        assertEquals("DEC", mnemo("48").mnemo());
+        assertEquals(List.of("AX"), ops(mnemo("48")));
+        assertEquals("DEC", mnemo("4E").mnemo());
+        assertEquals(List.of("SI"), ops(mnemo("4E")));
+        assertEquals("DEC", mnemo("4F").mnemo());
+        assertEquals(List.of("DI"), ops(mnemo("4F")));
+    }
+
+    @Test
+    @DisplayName("formas /2 byte (reg destino, 8b): 32 C0→XOR AL,AL · 2A C0→SUB AL,AL · 02 2B→ADD DL,[BP+DI] · 0A 01→OR AL,[BX+DI]")
+    void byteFormRegDest() {
+        // Antes (bug): se decodificaban como formas /0 de 16 bits (XOR AX,AX / SUB AX,AX).
+        assertEquals("XOR", mnemo("32 C0").mnemo());
+        assertEquals(List.of("AL", "AL"), ops(mnemo("32 C0")));     // XOR AL,AL
+        assertEquals("SUB", mnemo("2A C0").mnemo());
+        assertEquals(List.of("AL", "AL"), ops(mnemo("2A C0")));     // SUB AL,AL
+        assertEquals("ADD", mnemo("02 2B").mnemo());
+        assertEquals(List.of("CH", "[BP+DI]"), ops(mnemo("02 2B"))); // ADD CH,[BP+DI] (reg 8b, r/m)
+        assertEquals("OR", mnemo("0A 01").mnemo());
+        assertEquals(List.of("AL", "[BX+DI]"), ops(mnemo("0A 01"))); // OR AL,[BX+DI] (reg 8b, r/m)
+        // Invariantes: /0 (r/m destino) y /1 (16b) intactos
+        assertEquals(List.of("AX", "AX"), ops(mnemo("03 C0")));     // ADD AX,AX (reg 16b destino)
+        assertEquals(List.of("[BX+SI]", "AL"), ops(mnemo("00 00"))); // ADD [BX+SI],AL (r/m 8b destino)
+    }
+
+    @Test
+    @DisplayName("familia 60-6B (80186+): PUSHA/POPA/PUSH ES/PUSH r16/PUSH i16/IMUL r16/PUSH i8/IMUL r8 · DB en 8086")
+    void pushFamily80186() {
+        // En 8086 undefined (alias Jcc, Shirriff; mapa SDM vacías) → DB de 1 byte
+        for (int op = 0x60; op <= 0x6B; op++) {
+            expectDb(String.format("%02X", op), Cpu.CPU_8086);
+        }
+        // En 80186/V20: familia PUSH/IMUL
+        assertEquals("PUSHA", mnemo186("60").mnemo());
+        assertEquals("POPA", mnemo186("61").mnemo());
+        assertEquals("PUSH", mnemo186("62").mnemo());
+        assertEquals(List.of("ES"), ops(mnemo186("62")));
+        assertEquals("PUSH", mnemo186("63").mnemo());
+        assertEquals(List.of("AX"), ops(mnemo186("63")));
+        assertEquals("PUSH", mnemo186("64").mnemo());
+        assertEquals(List.of("CX"), ops(mnemo186("64")));
+        assertEquals("PUSH", mnemo186("68 34 12").mnemo());
+        assertEquals(List.of("1234h"), ops(mnemo186("68 34 12")));  // PUSH inme16
+        assertEquals("IMUL", mnemo186("69 D8").mnemo());
+        assertEquals(List.of("BX", "AX"), ops(mnemo186("69 D8")));  // IMUL r16,r/m16
+        assertEquals("PUSH", mnemo186("6A 2B").mnemo());
+        assertEquals(List.of("2Bh"), ops(mnemo186("6A 2B")));       // PUSH inme8
+        assertEquals("IMUL", mnemo186("6B C0").mnemo());
+        assertEquals(List.of("AL", "AL"), ops(mnemo186("6B C0")));  // IMUL r8,r/m8
     }
 
     @Test
@@ -568,18 +634,47 @@ class X86DecoderTest {
     }
 
     @Test
-    @DisplayName("SPL/BPL/SIL/DIL (186+): 88 C4 en 8086 → DB · en 80186 → MOV SPL,AL")
-    void lowByteRegsGating() {
-        // rm=4-7 en operando de byte solo existe en 80186+
-        expectDb("88 C4", Cpu.CPU_8086);   // MOV SPL,AL
-        expectDb("FE C7", Cpu.CPU_8086);   // INC DIL
-        var m = mnemo186("88 C4");
-        assertEquals("MOV", m.mnemo());
-        assertEquals(List.of("SPL", "AL"), ops(m));
-        assertEquals(List.of("DIL"), ops(mnemo186("FE C7")));
-        assertEquals("INC", mnemo186("FE C7").mnemo());
-        assertEquals(List.of("BPL", "AH"), ops(mnemo186("88 E5")));  // reg=4(AH), rm=5(BPL)
-        assertEquals(List.of("AH", "SIL"), ops(mnemo186("8A E6")));  // reg=4(AH), rm=6(SIL)
+    @DisplayName("reg de byte AH/CH/DH/BH (8086): 88 C4→MOV AH,AL · FE C7→INC BH · 88 E5→MOV CH,AH · 8A E6→MOV AH,DH")
+    void byteRegHigh() {
+        // Los códigos 4-7 de 8 bits son AH/CH/DH/BH (válidos en 8086; la misma
+        // codificación que el campo reg). SPL/BPL/SIL/DIL NO se codifican aquí.
+        assertEquals("MOV", mnemo("88 C4").mnemo());
+        assertEquals(List.of("AH", "AL"), ops(mnemo("88 C4")));   // MOV AH,AL (rm=4=AH, reg=0=AL)
+        assertEquals("INC", mnemo("FE C7").mnemo());
+        assertEquals(List.of("BH"), ops(mnemo("FE C7")));          // INC BH (rm=7=BH)
+        assertEquals("MOV", mnemo("88 E5").mnemo());
+        assertEquals(List.of("CH", "AH"), ops(mnemo("88 E5")));   // MOV CH,AH (rm=5=CH, reg=4=AH)
+        assertEquals("MOV", mnemo("8A E6").mnemo());
+        assertEquals(List.of("AH", "DH"), ops(mnemo("8A E6")));   // MOV AH,DH (reg=4=AH, rm=6=DH)
+        // Misma codificación en 80186 (4-7 = AH/CH/DH/BH, no SPL/BPL/SIL/DIL)
+        assertEquals(List.of("AH", "AL"), ops(mnemo186("88 C4")));
+        assertEquals(List.of("CH", "AH"), ops(mnemo186("88 E5")));
+    }
+
+    @Test
+    @DisplayName("GRP1 r/m,inme (80-83): mnemónico por campo reg · 80/82/83 inme8 · 81 inme16 · 83 C3 04→ADD BX,4")
+    void grp1RmImm() {
+        // 80: GRP1 Eb Ib (r/m8, inme8). C0=reg0(AL),rm0(AL) → ADD AL,5
+        assertEquals("ADD", mnemo("80 C0 05").mnemo());
+        assertEquals(List.of("AL", "05h"), ops(mnemo("80 C0 05")));
+        // 81: GRP1 Ev Iv (r/m16, inme16). C0=reg0,r0 → ADD AX,3412h
+        assertEquals("ADD", mnemo("81 C0 12 34").mnemo());
+        assertEquals(List.of("AX", "3412h"), ops(mnemo("81 C0 12 34")));
+        // 82: GRP1 Eb Ib. C1=reg0(AL),rm1(CL) → ADD CL,2
+        assertEquals("ADD", mnemo("82 C1 02").mnemo());
+        assertEquals(List.of("CL", "02h"), ops(mnemo("82 C1 02")));
+        // 83: GRP1 Ev Ib (r/m16, inme8). C3=reg0(BX) → ADD BX,4 (prólogo MOONBUGS 0147)
+        assertEquals("ADD", mnemo("83 C3 04").mnemo());
+        assertEquals(List.of("BX", "04h"), ops(mnemo("83 C3 04")));
+        // El mnemónico lo da el campo reg del ModR/M (no el opcode):
+        //   reg1→OR (C8) · reg4→AND (E0) · reg6→XOR (F0) · reg7→CMP (F8)
+        assertEquals("OR", mnemo("80 C8 02").mnemo());
+        assertEquals(List.of("AL", "02h"), ops(mnemo("80 C8 02")));   // OR AL,2
+        assertEquals("AND", mnemo("80 E0 02").mnemo());
+        assertEquals("XOR", mnemo("80 F0 02").mnemo());
+        assertEquals(List.of("AL", "02h"), ops(mnemo("80 F0 02")));   // XOR AL,2
+        assertEquals("CMP", mnemo("80 F8 02").mnemo());
+        assertEquals(List.of("AL", "02h"), ops(mnemo("80 F8 02")));   // CMP AL,2
     }
 
     @Test

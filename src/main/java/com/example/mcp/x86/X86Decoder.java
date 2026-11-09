@@ -50,7 +50,6 @@ public final class X86Decoder {
 
     private static final Operand.Reg[] REGS16 = {AX, CX, DX, BX, SP, BP, SI, DI};
     private static final Operand.Reg[] REGS8 = {AL, CL, DL, BL, AH, CH, DH, BH};
-    private static final Operand.Reg[] LOW8 = {SPL, BPL, SIL, DIL};
 
     /** Mnemónicos de las 8 familias aritméticas/lógicas (índice op/8). */
     private static final String[] AL_MNEMOS = {"ADD", "OR", "ADC", "SBB", "AND", "SUB", "XOR", "CMP"};
@@ -107,6 +106,12 @@ public final class X86Decoder {
                 instr(code, start, 1, "PUSH", List.of(REGS16[op - 0x50]), prefixes);
             case 0x58, 0x59, 0x5A, 0x5B, 0x5C, 0x5D, 0x5E, 0x5F ->
                 instr(code, start, 1, "POP", List.of(REGS16[op - 0x58]), prefixes);
+
+            // INC/DEC r16 (40-4F; mapa 8086: 40-47 INC, 48-4F DEC)
+            case 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47 ->
+                instr(code, start, 1, "INC", List.of(REGS16[op - 0x40]), prefixes);
+            case 0x48, 0x49, 0x4A, 0x4B, 0x4C, 0x4D, 0x4E, 0x4F ->
+                instr(code, start, 1, "DEC", List.of(REGS16[op - 0x48]), prefixes);
 
             case 0xB0, 0xB1, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xB7 ->
                 regImm8(code, p, "MOV", REGS8[op - 0xB0], prefixes, start);
@@ -182,8 +187,16 @@ public final class X86Decoder {
             case 0x16 -> instr(code, start, 1, "PUSH CS", List.of(), prefixes);
             case 0x9C -> instr(code, start, 1, "PUSHF", List.of(), prefixes);
             case 0x9D -> instr(code, start, 1, "POPF", List.of(), prefixes);
-            case 0x60 -> instr(code, start, 1, "PUSHA", List.of(), prefixes);
-            case 0x61 -> instr(code, start, 1, "POPA", List.of(), prefixes);
+            // --- PUSH/IMUL 60-6B: 80186+ (en 8086 undefined → DB) ---
+            case 0x60 -> cpu.is186Plus() ? instr(code, start, 1, "PUSHA", List.of(), prefixes) : new Instr.Db(start, code[start]);
+            case 0x61 -> cpu.is186Plus() ? instr(code, start, 1, "POPA", List.of(), prefixes) : new Instr.Db(start, code[start]);
+            case 0x62 -> cpu.is186Plus() ? instr(code, start, 1, "PUSH", List.of(ES), prefixes) : new Instr.Db(start, code[start]);
+            case 0x63, 0x64, 0x65, 0x66, 0x67 ->
+                    cpu.is186Plus() ? instr(code, start, 1, "PUSH", List.of(REGS16[op - 0x63]), prefixes) : new Instr.Db(start, code[start]);
+            case 0x68 -> cpu.is186Plus() ? pushImm16(code, p, prefixes, start) : new Instr.Db(start, code[start]);
+            case 0x69 -> cpu.is186Plus() ? modrm2rev(code, p, "IMUL", false, cpu, prefixes, start) : new Instr.Db(start, code[start]);
+            case 0x6A -> cpu.is186Plus() ? pushImm8(code, p, prefixes, start) : new Instr.Db(start, code[start]);
+            case 0x6B -> cpu.is186Plus() ? modrm2rev(code, p, "IMUL", true, cpu, prefixes, start) : new Instr.Db(start, code[start]);
 
             // --- XCHG AX,reg / conversión / banderas ---
             case 0x91 -> instr(code, start, 1, "XCHG", List.of(AX, CX), prefixes);
@@ -245,7 +258,7 @@ public final class X86Decoder {
             case 0xA2 -> movM16Al(code, p, false, true, prefixes, start);
             case 0xA3 -> movM16Al(code, p, true, true, prefixes, start);
             case 0xC0, 0xC1, 0xC6, 0xC7 -> modrmImm(code, p, op, cpu, prefixes, start);
-            case 0x80, 0x81, 0x82, 0x83 -> modrmCmpImm(code, p, op, cpu, prefixes, start);
+            case 0x80, 0x81, 0x82, 0x83 -> grp1(code, p, op, cpu, prefixes, start);
             case 0xFE, 0xFF -> feff(code, p, op, cpu, prefixes, start);
             case 0xD0, 0xD1, 0xD2, 0xD3 -> shifts(code, p, op, cpu, prefixes, start);
             case 0xD4 -> instr(code, start, 1, "RAL", List.of(), prefixes);
@@ -388,6 +401,20 @@ public final class X86Decoder {
                 List.of(new Operand.Imm(code[p] & 0xFF, 8)), prefixes);
     }
 
+    /** PUSH inme16 (68; 80186+): un único operando inmediato. */
+    private static Instr pushImm16(byte[] code, int p, List<String> prefixes, int start) {
+        if (p + 1 >= code.length) return new Instr.Db(start, code[start]);
+        return instr(code, start, 3, "PUSH",
+                List.of(new Operand.Imm((code[p] & 0xFF) | ((code[p + 1] & 0xFF) << 8), 16)), prefixes);
+    }
+
+    /** PUSH inme8 (6A; 80186+): un único operando inmediato. */
+    private static Instr pushImm8(byte[] code, int p, List<String> prefixes, int start) {
+        if (p >= code.length) return new Instr.Db(start, code[start]);
+        return instr(code, start, 2, "PUSH",
+                List.of(new Operand.Imm(code[p] & 0xFF, 8)), prefixes);
+    }
+
     // ------------------------------------------------------------------
     // Saltos y llamadas
     // ------------------------------------------------------------------
@@ -487,10 +514,10 @@ public final class X86Decoder {
      * Parsea un ModR/M en 16 bits (8 modos de direccionamiento).
      *
      * <p>En mod=11 el r/m es un registro: de 16 bits si {@code wide}, o de 8
-     * bits (AL/CL/DL/BL, y SPL/BPL/SIL/DIL solo en 80186+) si no lo es.
+     * bits si no (AL/CL/DL/BL/AH/CH/DH/BH, códigos 0-7; válidos en 8086 y
+     * posteriores — el mismo campo {@code reg} usa esta codificación).
      *
-     * @return null si la instrucción queda truncada o el operando de byte no
-     *         existe en la CPU objetivo (→ el llamador devuelve Db)
+     * @return null si la instrucción queda truncada (→ el llamador devuelve Db)
      */
     private static ModRm modrm(byte[] code, int p, boolean wide, Cpu cpu) {
         if (p >= code.length) return null;
@@ -502,11 +529,9 @@ public final class X86Decoder {
             if (wide) {
                 return new ModRm(REGS16[rm], reg, p + 1);
             }
-            if (rm <= 3) {
-                return new ModRm(REGS8[rm], reg, p + 1);
-            }
-            // SPL/BPL/SIL/DIL: solo 80186 y posteriores
-            return cpu.is186Plus() ? new ModRm(LOW8[rm - 4], reg, p + 1) : null;
+            // 8 bits: AL/CL/DL/BL/AH/CH/DH/BH (0-7); SPL/BPL/SIL/DIL NO se
+            // codifican aquí (los códigos 4-7 son AH/CH/DH/BH también en 80186+).
+            return new ModRm(REGS8[rm], reg, p + 1);
         }
         // ModR/M 16 bits (tabla Intel 8086, spec com-disasm «Decodificación ModR/M de 16 bits»):
         //   mod=00: 000 [BX+SI] · 001 [BX+DI] · 010 [BP+SI] · 011 [BP+DI]
@@ -580,18 +605,22 @@ public final class X86Decoder {
 
     /**
      * Aritmética/lógica r/m + r (00-3B). El mnemónico lo da {@code op/8};
-     * 8/16 bits por {@code op&2}; el destino (r/m o r) por {@code op&1}.
+     * 8/16 bits por {@code op&1} (0=8, 1=16); el destino por {@code op&2}
+     * (0=r/m es destino: {@code mnemo r/m, reg}; 1=reg es destino: {@code mnemo reg, r/m}).
+     * Verificado contra el mapa 8086 (Intel SDM Apéndice A): 00/08/10/18/20/28/30/38
+     * → r/m,reg 8-bit; 01/09/11/19/21/29/31/39 → r/m,reg 16-bit;
+     * 02/0A/12/1A/22/2A/32/3A → reg,r/m 8-bit; 03/0B/13/1B/23/2B/33/3B → reg,r/m 16-bit.
      */
     private static Instr arithModrm(byte[] code, int p, int op, Cpu cpu,
                                     List<String> prefixes, int start) {
-        boolean wide = (op & 2) != 0;
+        boolean wide = (op & 1) != 0;      // bit0: 0=8 bits, 1=16 bits
         ModRm m = modrm(code, p, wide, cpu);
         if (m == null) return new Instr.Db(start, code[start]);
         Operand.Reg reg = wide ? REGS16[m.reg()] : REGS8[m.reg()];
         String mnemo = AL_MNEMOS[op / 8];
-        List<Operand> ops = (op & 1) == 0
-                ? List.of(m.rm(), reg)     // op par: r/m, r (r/m es destino)
-                : List.of(reg, m.rm());    // op impar: r, r/m (r es destino)
+        List<Operand> ops = (op & 2) == 0
+                ? List.of(m.rm(), reg)     // bit1=0: r/m es destino (r/m, reg)
+                : List.of(reg, m.rm());    // bit1=1: reg es destino (reg, r/m)
         return instr(code, start, m.nextPos() - start, mnemo, ops, prefixes);
     }
 
@@ -650,20 +679,29 @@ public final class X86Decoder {
                 List.of(m.rm(), new Operand.Imm(imm, wide ? 16 : 8)), prefixes);
     }
 
-    /** CMP/TEST r/m, inme: 80/81 (CMP) y 82/83 (TEST). */
-    private static Instr modrmCmpImm(byte[] code, int p, int op, Cpu cpu,
+    /**
+     * GRP1 r/m, inme (80-83): el mnemónico lo da el <b>campo reg</b> del
+     * ModR/M (ADD/OR/ADC/SBB/AND/SUB/XOR/CMP), no el opcode. Ancho del r/m:
+     * 80/82 → 8 bits (Eb), 81/83 → 16 bits (Ev). Inmediato: solo 81 usa inme16
+     * (Iv); 80/82/83 usan inme8 con extensión de signo (Ib).
+     * Verificado contra el mapa 8086 (Intel SDM Apéndice A):
+     * 80=GRP1 Eb Ib · 81=GRP1 Ev Iv · 82=GRP1 Eb Ib · 83=GRP1 Ev Ib.
+     */
+    private static Instr grp1(byte[] code, int p, int op, Cpu cpu,
                                      List<String> prefixes, int start) {
-        String mnemo = (op == 0x80 || op == 0x81) ? "CMP" : "TEST";
-        boolean wide = (op == 0x81 || op == 0x83);
+        boolean wide = (op & 1) != 0;          // 81/83: r/m de 16 bits
         ModRm m = modrm(code, p, wide, cpu);
         if (m == null) return new Instr.Db(start, code[start]);
+        boolean imm16 = (op == 0x81);          // solo 81: inme16; 80/82/83: inme8
+        int immLen = imm16 ? 2 : 1;
         int immPos = m.nextPos();
-        if (immPos + (wide ? 2 : 1) > code.length) return new Instr.Db(start, code[start]);
-        long imm = wide
+        if (immPos + immLen > code.length) return new Instr.Db(start, code[start]);
+        long imm = imm16
                 ? (code[immPos] & 0xFF) | ((code[immPos + 1] & 0xFF) << 8)
-                : code[immPos] & 0xFF;
-        return instr(code, start, immPos + (wide ? 2 : 1) - start, mnemo,
-                List.of(m.rm(), new Operand.Imm(imm, wide ? 16 : 8)), prefixes);
+                : (int) (byte) code[immPos];   // sign-extended (Ib)
+        String mnemo = AL_MNEMOS[m.reg()];     // ADD/OR/ADC/SBB/AND/SUB/XOR/CMP
+        return instr(code, start, immPos + immLen - start, mnemo,
+                List.of(m.rm(), new Operand.Imm(imm, imm16 ? 16 : 8)), prefixes);
     }
 
     /** FE (INC r/m8) y FF (/0 PUSH, /2 JMP, /3 CALL, /4-/7 DEC r/m16). */

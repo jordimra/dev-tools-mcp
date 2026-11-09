@@ -22,6 +22,20 @@ El paquete `com.example.mcp.x86` (Java puro, sin dependencias) desensambula `.CO
 
 La tabla ModR/M original de este diseño era **errónea** (contradecía Intel ASM86 / AMD A-33 / OSDev). Aprobada en la revisión, la implementación usa la **tabla Intel**: `mod=00`: rm=100→`[SI]`, rm=101→`[DI]`, rm=110→`[disp16]`, rm=111→`[BX]`; `mod=01`/`mod=10`: rm=100→`[SI]+disp`, rm=101→`[DI]+disp`, rm=110→`[BP]+disp`, rm=111→`[BX]+disp` (rm=100 **es válido**, no inválido). Correcciones de opcodes/vectores: `8F /0`→POP r/m16 (no /1); `CE`→`RETF` (no «MOVS Sreg»); `8C /r`→MOV r/m16,**Sreg** con reg 4-7 inválido→DB (SP no es segmento); vectores: `33 C0`→`XOR AX,AX` (`33 DB`→`XOR BX,BX`), `2B D8`→`SUB BX,AX`, `8C CB`→`MOV BX,CS`, `8B 1E`→`MOV BX,[disp16]`. La spec delta y los tests se corrigieron en consecuencia.
 
+## Correcciones ronda 2 (batería MOONBUGS.COM, 2026-11-09)
+
+El usuario re-ejecutó la batería: los defectos D-05…D-10 quedaron corregidos, pero la desalineación residual del prólogo (`0143h`) y 3 familias mal codificadas exigieron 5 correcciones adicionales, todas verificadas contra el mapa 8086 (Intel SDM Apéndice A, vía `mlsite.net/8086`):
+
+1. **Formas `/2` de byte (familia `00h-3Bh`)** — `arithModrm()` usaba `wide=op&2` y destino por `op&1` (invertido). ISA: `wide=op&1` (0→8b, 1→16b) y destino por `op&2` (0→r/m destino, 1→reg destino). Así `02 2B`→`ADD CH,[BP+DI]`, `32 C0`→`XOR AL,AL`, `2A C0`→`SUB AL,AL` (antes se decodificaban como formas `/0` de 16 bits).
+2. **`40h-4Fh` (INC/DEC r16)** — ausentes. Mapa 8086: `40-47`=INC R16, `48-4F`=DEC R16 (1 byte). Añadidas. (El INC/DEC de 8 bits `40-4F+ModR/M` es 80186+; no se implementa — intrínsecamente ambiguo en flujo crudo; limitación documentada.)
+3. **`60h-6Bh` (familia PUSH/IMUL)** — son **80186+**; en 8086 están **undefined** (alias de Jcc; celdas vacías en el mapa SDM). El código las tenía **sin gate** (`60→PUSHA`/`61→POPA` incorrecto en 8086). Ahora con gate `is186Plus()`: `60` PUSHA · `61` POPA · `62` PUSH ES · `63-67` PUSH R16 · `68` PUSH i16 · `69` IMUL r16 · `6A` PUSH i8 · `6B` IMUL r8; en 8086 → DB.
+4. **ModR/M de 8 bits, r/m 4-7** — `modrm()` mapeaba rm 4-7 a `SPL/BPL/SIL/DIL` (gate 80186+), pero en 8086 los códigos 4-7 son **AH/CH/DH/BH** (válidos; el propio campo `reg` ya usaba esa codificación). Era la causa de la desalineación de `0143h` (`32 ED`→`XOR CH,CH` caía a DB). Ahora `rm 0-7`→`AL/CL/DL/BL/AH/CH/DH/BH` (8086 y 80186).
+5. **GRP1 `80h-83h` (r/m, inme)** — el código los mapeaba a `CMP/TEST`. El mapa 8086: `80/81/82/83 = GRP1 r/m,inme` con **mnemónico por el campo reg** del ModR/M (ADD/OR/ADC/SBB/AND/SUB/XOR/CMP); ancho: `80/82`→r/m8, `81/83`→r/m16; inme: solo `81` usa i16, `80/82/83` i8 (signo). Corregido (`grp1()`); ej. `83 C3 04`→`ADD BX,04h` (antes `TEST BX,8104h`).
+
+**Aclaraciones de alcance (verificadas, sin cambio):**
+- **`8C /r`** es **correcto**: reg 0-3 = ES/CS/SS/DS (selecciona *segmento*); SP/BP/SI/DI son GPR y no son operandos válidos de `8C`. El punto 4 del informe del usuario parte de un malentendido del encoding.
+- **Falsos positivos `annotate` en payload**: limitación documentada (escaneo crudo de bytes `CC`/`CD xx` dentro de datos comprimidos); no se añade heurística código/datos en este cambio.
+
 ## Enfoque
 
 1. **`modrm()`**: tabla por `mod` según la sección «Correcciones aprobadas» (tabla Intel 8086). mod=11 sin cambios.

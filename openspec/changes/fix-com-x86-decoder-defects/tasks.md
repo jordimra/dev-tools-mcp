@@ -22,7 +22,18 @@
 - [x] 3.1 [APROBADA 2026-11-09] Redefinir `off` = offset en el fichero (0-based) y `addr` = `origin + off` en `disasm_com`, `annotate_dos_calls` y `string_scan` (hoy ambos campos son idénticos). `cfg_com` sin cambios (offsets internos, fuera de alcance D-10). [D-10]
 - [x] 3.2 Tests de las 3 tools: `ComDisasmToolTest.d10OffAddrSemantics` (entrada de 2 B `CD 21`→`off:0`, `addr:"0100h"`); `ComStringToolTest.d10StringAtOffset0` (cadena en offset 0→`off:0`); assertions `off` actualizadas en `ComAnnotateToolTest`/`ComStringToolTest`/`HelloWorldIntegrationTest`.
 
-## 4. Cierre
+## 4. Correcciones ronda 2 (batería MOONBUGS.COM, 2026-11-09)
 
-- [x] 4.1 Registrar D-05…D-10 (severidad, evidencia, localización) en `docs/openspec/diagnostico-inicial.md` (tabla de defectos).
-- [x] 4.2 `mvn package` verde (41 191 320 B) → re-lanzar servidor → batería completa sobre `MOONBUGS.COM`: lineal (prólogo alineado `MOV DS,AX`/`MOV SS,AX`/`PUSH AX`/`MOV BP,SP`, `off` 0-based/`addr` 01xxh, destinos rebasados), recursivo (1398 ins, grafo parcial), cfg (256 bloques, 0 unresolved), annotate (18×`INT 0Bh` + `INT 10h` AH resuelto incl. `0Eh` teletype + `INT 21h`), strings (168, `Windmill` en `off 26343`→`addr 67E7h`). Cumple `design.md` §Verificación.
+> El usuario re-ejecutó la batería: D-05…D-10 corregidos, pero desalineación residual del prólogo (`0143h`) + 3 familias mal codificadas. 5 fixes, cada uno con su test de regresión, verificados contra el mapa 8086 (Intel SDM Apéndice A).
+
+- [x] 4.1 `arithModrm()`: corregir formas `/2` de byte (familia `00h-3Bh`) — `wide=op&1` (0→8b,1→16b) y destino por `op&2` (0→r/m destino, 1→reg destino); antes estaba invertido (`wide=op&2`/destino `op&1`). Tests: `byteFormRegDest` (`32 C0`→`XOR AL,AL`, `2A C0`→`SUB AL,AL`, `02 2B`→`ADD CH,[BP+DI]`, `0A 01`→`OR AL,[BX+DI]`) + invariantes `/0`,`/1`. [D-05]
+- [x] 4.2 `decodeOpcode()`: añadir `40h-47h`→INC R16 y `48h-4Fh`→DEC R16 (1 byte; mapa 8086). Test: `incDecReg` (`46`→INC SI, `47`→INC DI, `48`→DEC AX, `4E`→DEC SI, `4F`→DEC DI). [D-05]
+- [x] 4.3 `decodeOpcode()`: familia `60h-6Bh` con gate `is186Plus()` (en 8086 undefined→DB): `60` PUSHA · `61` POPA · `62` PUSH ES · `63-67` PUSH R16 · `68` PUSH i16 · `69` IMUL r16 · `6A` PUSH i8 · `6B` IMUL r8; helpers `pushImm16`/`pushImm8`. Tests: `pushFamily80186` (186+ válidas, 8086→DB) + `flagsAndAllRegs` (60/61 DB en 8086). [D-05]
+- [x] 4.4 `modrm()`: r/m de 8 bits (mod=11) `rm 0-7`→`AL/CL/DL/BL/AH/CH/DH/BH` (8086 y 80186); antes mapeaba rm 4-7 a `SPL/BPL/SIL/DIL` (gate 186+, incorrecto — en 8086 los códigos 4-7 son AH/CH/DH/BH, igual que el campo `reg`). Causa de la desalineación de `0143h` (`32 ED`→`XOR CH,CH`). Test: `byteRegHigh` (`88 C4`→`MOV AH,AL`, `FE C7`→`INC BH`, `88 E5`→`MOV CH,AH`, `8A E6`→`MOV AH,DH`). [D-06]
+- [x] 4.5 `grp1()` (antes `modrmCmpImm`): `80h-83h`=GRP1 r/m,inme con mnemónico por **campo reg** del ModR/M (ADD/OR/ADC/SBB/AND/SUB/XOR/CMP); ancho `80/82`→r/m8, `81/83`→r/m16; inme solo `81` i16, `80/82/83` i8 (signo). Test: `grp1RmImm` (`83 C3 04`→`ADD BX,04h`, `80 C0 05`→`ADD AL,05h`, `81 C0 12 34`→`ADD AX,3412h`, mnemónicos por reg: OR/AND/XOR/CMP). [D-05]
+- [x] 4.6 `mvn -o test` verde (339 tests) + `mvn -o -q package` (41 191 399 B) + batería completa sobre `MOONBUGS.COM`: prólogo alineado (`0142h INC SI`/`0143h XOR CH,CH`/`0147h ADD BX,04h`/`0155h INC DI`), annotate 18×`INT 0Bh` + `INT 10h`/`21h`/`79h`, strings Windmill (`off 26343`)+`MOON BUGS` (`off 26501`), cfg 256 bloques 0 unresolved. Cumple `design.md` §Verificación.
+
+## 5. Cierre
+
+- [x] 5.1 Registrar D-05…D-10 (severidad, evidencia, localización) en `docs/openspec/diagnostico-inicial.md` (tabla de defectos).
+- [x] 5.2 `mvn package` verde + batería completa sobre `MOONBUGS.COM` (ver tarea 4.6 de la ronda 2, última ejecución). Cumple `design.md` §Verificación.
