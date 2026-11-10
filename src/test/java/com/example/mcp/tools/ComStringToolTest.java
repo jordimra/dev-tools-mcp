@@ -123,6 +123,74 @@ class ComStringToolTest {
         assertTrue(ex.getMessage().contains("min_len"), ex.getMessage());
     }
 
+    // ------------------------------------------------------------------
+    // D-12: referencias indirectas (tablas de punteros) + kind
+    // ------------------------------------------------------------------
+
+    /** Hex con espacios → bytes. */
+    private static byte[] bytes(String hex) {
+        var tokens = hex.trim().split("\\s+");
+        var out = new byte[tokens.length];
+        for (int i = 0; i < tokens.length; i++) {
+            out[i] = (byte) Integer.parseInt(tokens[i], 16);
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> firstRefs(Map<String, Object> out) {
+        var s = strings(out);
+        return (List<Map<String, Object>>) s.get(0).get("refs");
+    }
+
+    @Test
+    @DisplayName("D-12 (a): Hello World → 1 ref directa kind:directa (inme16 en código, sin duplicado indirecto)")
+    void helloWorldOneDirectRefNoDuplication() {
+        Map<String, Object> out = JsonUtil.parseObject(tool.execute(args("bytes_b64", b64(helloWorld()))));
+        var refs = firstRefs(out);
+        assertEquals(1, refs.size(), "el inme16 de la LEA está en código: no se reporta también como indirecta");
+        assertEquals(0, ((Number) refs.get(0).get("off")).intValue());
+        assertEquals("LEA", refs.get(0).get("mnemo"));
+        assertEquals("directa", refs.get(0).get("kind"));
+    }
+
+    @Test
+    @DisplayName("D-12 (b): palabra 0x0106 en data offset 2 → cadena 0106h con 1 ref indirecta off:2")
+    void indirectRefEvenOffset() {
+        // 00: RET  · 01: 00  · 02: 06 01 (=0x0106, data)  · 04..05: 00 00  · 06: "holl$" (addr 0106h)
+        Map<String, Object> out = JsonUtil.parseObject(
+                tool.execute(args("bytes_b64", b64(bytes("C3 00 06 01 00 00 68 6F 6C 6C 24")))));
+        var s = strings(out);
+        assertEquals(1, s.size());
+        assertEquals(6, ((Number) s.get(0).get("off")).intValue());
+        assertEquals("0106h", s.get(0).get("addr"), "origin 0100h + off 6 = 0106h");
+
+        var refs = firstRefs(out);
+        assertEquals(1, refs.size());
+        assertEquals(2, ((Number) refs.get(0).get("off")).intValue(), "palabra de puntero en offset 2");
+        assertEquals("0102h", refs.get(0).get("addr"));
+        assertEquals("indirecta", refs.get(0).get("kind"));
+        assertFalse(refs.get(0).containsKey("mnemo"), "indirecta: sin mnemónico");
+        assertFalse(refs.get(0).containsKey("operands"), "indirecta: sin operandos");
+    }
+
+    @Test
+    @DisplayName("D-12 (c): palabra 0x0106 en data offset 3 (impar) → 1 ref indirecta off:3 (regresión 0x07D7)")
+    void indirectRefOddOffset() {
+        // 00: RET  · 01..02: 00 00  · 03: 06 01 (=0x0106, data, offset impar)  · 05: 00  · 06: "holl$" (addr 0106h)
+        Map<String, Object> out = JsonUtil.parseObject(
+                tool.execute(args("bytes_b64", b64(bytes("C3 00 00 06 01 00 68 6F 6C 6C 24")))));
+        var s = strings(out);
+        assertEquals(6, ((Number) s.get(0).get("off")).intValue());
+        assertEquals("0106h", s.get(0).get("addr"));
+
+        var refs = firstRefs(out);
+        assertEquals(1, refs.size(), "puntero en offset impar: se detecta igual que el alineado");
+        assertEquals(3, ((Number) refs.get(0).get("off")).intValue());
+        assertEquals("0103h", refs.get(0).get("addr"));
+        assertEquals("indirecta", refs.get(0).get("kind"));
+    }
+
     @Test
     @DisplayName(">64 KB → IllegalArgumentException (spec seguridad-y-limites «binario mayor de 64 KB»)")
     void over64KB() {

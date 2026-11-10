@@ -1,5 +1,7 @@
 package com.example.mcp.x86;
 
+import com.example.mcp.x86.flow.CodeMap;
+
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -19,6 +21,12 @@ import java.util.List;
  * <p>Cada corrida máxima se clasifica una sola vez, por lo que una cadena
  * {@code $-terminada} no se duplica como corrida genérica al solaparse
  * (spec com-strings «Corridas ASCII»).
+ *
+ * <p>Las referencias a una cadena incluyen las directas
+ * ({@code LEA}/{@code MOV}, {@link #findRefs}) y las indirectas: palabras de
+ * 16 bits en regiones de data (tablas de punteros) cuyo valor sea la
+ * dirección absoluta de la cadena ({@link #findIndirectRefs}, D-12) — no
+ * solo instrucciones {@code LEA}/{@code MOV}.
  *
  * <p>Los offsets son relativos al buffer (0-based); la capa de tool los
  * convierte a direcciones absolutas.
@@ -92,6 +100,38 @@ public final class StringScanner {
                     refs.add(m);
                     break;
                 }
+            }
+        }
+        return refs;
+    }
+
+    /**
+     * Referencias indirectas a la dirección absoluta dada (design D1/D6, spec
+     * com-strings «Referencias desde el código»): palabras de 16 bits
+     * little-endian en <b>todos</b> los offsets {@code 0..len-2} que estén en
+     * data (no alcanzables desde la entrada, según {@code cm}) cuyo valor
+     * coincida con {@code absoluteAddr & 0xFFFF} (p. ej. tablas de punteros).
+     *
+     * <p>Alineadas y no alineadas: los casos reales (p. ej. {@code MOONBUGS.COM}
+     * 0x07D7) aparecen en offsets impares. Se restringe a data para no
+     * duplicar el inmediato de 16 bits de {@code LEA}/{@code MOV} (que ya
+     * figura como referencia directa).
+     *
+     * @param code         bytes del binario
+     * @param absoluteAddr dirección absoluta de la cadena
+     * @param cm           mapa código/data de la imagen
+     * @return offsets de buffer (0-based) de las palabras que la apuntan
+     */
+    public static List<Integer> findIndirectRefs(byte[] code, int absoluteAddr, CodeMap cm) {
+        int addr16 = absoluteAddr & 0xFFFF;
+        var refs = new ArrayList<Integer>();
+        for (int off = 0; off + 1 < code.length; off++) {
+            if (cm.isCode(off)) {
+                continue; // en código: el inmediato ya es una referencia directa
+            }
+            int word = (code[off] & 0xFF) | ((code[off + 1] & 0xFF) << 8);
+            if (word == addr16) {
+                refs.add(off);
             }
         }
         return refs;

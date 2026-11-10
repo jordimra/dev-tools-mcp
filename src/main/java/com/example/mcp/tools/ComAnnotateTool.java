@@ -7,6 +7,7 @@ import com.example.mcp.x86.Instr;
 import com.example.mcp.x86.X86Decoder;
 import com.example.mcp.x86.dos.AhTracker;
 import com.example.mcp.x86.dos.DosFunctions;
+import com.example.mcp.x86.flow.CodeMap;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -23,9 +24,12 @@ import java.util.Set;
  * determinable por análisis local del bloque (AH/AX), el número de función
  * y su significado.
  *
- * <p>Limitación conocida (spec com-annotate): un {@code CC} dentro de datos
- * puede reportarse como INT 3; no se añade heurística de clasificación
- * código/datos en este cambio.
+ * <p>Clasificación código/data (design D1, spec com-annotate «Clasificación
+ * código/data de las interrupciones»): cada {@code CD xx}/{@code CC} detectado
+ * se resuelve contra {@link CodeMap} — alcanzable desde la entrada →
+ * {@code int_calls} (anotada con AH/AX); no alcanzable (data) →
+ * {@code suspected_data}, con {@code function}/{@code meaning}/{@code ah}
+ * nulos y {@code determinable:false}.
  *
  * <p>Los errores de entrada son {@link IllegalArgumentException}; el servidor
  * los responde con {@code isError:true}.
@@ -44,6 +48,8 @@ public class ComAnnotateTool implements Tool {
         return "Anota las interrupciones DOS/BIOS (INT) de un ejecutable .COM: vector de " +
                "interrupción y, cuando el número de función (AH/AX) es determinable por análisis " +
                "local del mismo bloque, el número, su significado y la instrucción que fijó AH. " +
+               "Salida: int_calls (INTs en código alcanzable desde la entrada) + suspected_data " +
+               "(pares CD/CC en data: sin función resuelta, determinable:false). " +
                "Funciones cubiertas: INT 21h/10h/16h/2Ah/33h (tabla limitada; el resto → «función desconocida»).";
     }
 
@@ -71,6 +77,7 @@ public class ComAnnotateTool implements Tool {
 
         byte[] code = image.bytes();
         List<Instr> all = decodeAll(image);
+        CodeMap cm = CodeMap.compute(image);
 
         // INT alineadas en la secuencia de instrucciones (offset → índice)
         Map<Integer, Integer> aligned = new HashMap<>();
@@ -81,8 +88,10 @@ public class ComAnnotateTool implements Tool {
         }
 
         // Detección por escaneo de bytes en crudo (design D-08): CD xx / CC,
-        // independiente de la alineación del desensamblado
+        // independiente de la alineación del desensamblado; clasificación
+        // código/data (design D1): código → int_calls, data → suspected_data
         List<Map<String, Object>> calls = new ArrayList<>();
+        List<Map<String, Object>> suspected = new ArrayList<>();
         for (int i = 0; i < code.length; i++) {
             int b = code[i] & 0xFF;
             int vector;
@@ -93,14 +102,39 @@ public class ComAnnotateTool implements Tool {
             } else {
                 continue;
             }
-            calls.add(annotation(image, all, aligned.get(i), i, vector));
+            if (cm.isCode(i)) {
+                calls.add(annotation(image, all, aligned.get(i), i, vector));
+            } else {
+                suspected.add(suspectedEntry(image, i, vector));
+            }
         }
 
         var out = new LinkedHashMap<String, Object>();
         out.put("origin", image.origin());
         out.put("cpu", image.cpu().label());
         out.put("int_calls", calls);
+        out.put("suspected_data", suspected);
         return JsonUtil.toJson(out);
+    }
+
+    /**
+     * Entrada para una `INT` detectada en una región de data (no alcanzable
+     * desde la entrada): sin AH/AX resuelta (design D1, spec com-annotate
+     * «Clasificación código/data de las interrupciones»).
+     */
+    private static Map<String, Object> suspectedEntry(ComImage image, int off, int vector) {
+        int abs = image.addressOf(off);
+        var e = new LinkedHashMap<String, Object>();
+        // D-10: off = offset en el fichero (0-based) · addr = origin + off
+        e.put("off", off);
+        e.put("addr", String.format("%04Xh", abs & 0xFFFF));
+        e.put("vector", String.format("%02Xh", vector));
+        e.put("function", null);
+        e.put("meaning", null);
+        e.put("ah", null);
+        e.put("ah_source", null);
+        e.put("determinable", false);
+        return e;
     }
 
     // -------------------------------------------------------------------------

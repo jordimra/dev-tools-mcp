@@ -6,6 +6,7 @@ import com.example.mcp.x86.ComImage;
 import com.example.mcp.x86.Instr;
 import com.example.mcp.x86.StringScanner;
 import com.example.mcp.x86.X86Decoder;
+import com.example.mcp.x86.flow.CodeMap;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -14,8 +15,10 @@ import java.util.Map;
 
 /**
  * Herramienta `string_scan` (design D6/D9, spec com-strings):
- * cadenas terminadas en {@code $} y corridas ASCII de un .COM, con las
- * referencias de {@code LEA}/{@code MOV} que las apuntan.
+ * cadenas terminadas en {@code $} y corridas ASCII de un .COM, con sus
+ * referencias: directas ({@code LEA}/{@code MOV}, {@code kind:"directa"})
+ * e indirectas (palabras de 16 bits en data, p. ej. tablas de punteros,
+ * {@code kind:"indirecta"} — design D1/D6, D-12).
  *
  * <p>Los errores de entrada son {@link IllegalArgumentException}; el
  * servidor los responde con {@code isError:true}.
@@ -33,8 +36,9 @@ public class ComStringTool implements Tool {
     public String description() {
         return "Localiza cadenas de un ejecutable .COM de DOS: secuencias terminadas en $ " +
                "(convención INT 21h/09h) y corridas ASCII imprimibles de longitud mínima " +
-               "configurable (min_len, def. 4), cada una con offset, longitud, texto y las " +
-               "instrucciones LEA/MOV que la referencian (si las hay).";
+               "configurable (min_len, def. 4), cada una con offset, longitud, texto y sus " +
+               "referencias (si las hay): directas LEA/MOV (kind:directa, con mnemónico y " +
+               "operandos) e indirectas desde tablas de punteros en data (kind:indirecta).";
     }
 
     @Override
@@ -79,6 +83,8 @@ public class ComStringTool implements Tool {
 
         // Listado completo para asociar referencias (design D6)
         List<Instr> instructions = decodeAll(image);
+        // Código/data para las referencias indirectas (design D1, D-12)
+        CodeMap cm = CodeMap.compute(image);
 
         List<Map<String, Object>> strings = new ArrayList<>(hits.size());
         for (StringScanner.Hit h : hits) {
@@ -90,7 +96,7 @@ public class ComStringTool implements Tool {
             s.put("kind", h.dollarTerminated() ? "$-terminada" : "ascii");
             s.put("length", h.length());
             s.put("text", h.text());
-            s.put("refs", refs(image, instructions, abs));
+            s.put("refs", refs(image, instructions, cm, abs));
             strings.add(s);
         }
 
@@ -110,8 +116,14 @@ public class ComStringTool implements Tool {
     // Helpers
     // -------------------------------------------------------------------------
 
+    /**
+     * Referencias de la cadena (spec com-strings «Referencias desde el
+     * código»): directas ({@code LEA}/{@code MOV} con {@code kind:"directa"}
+     * y mnemónico/operandos) + indirectas (palabras de 16 bits en data con
+     * {@code kind:"indirecta"}, sin mnemónico/operandos).
+     */
     private static List<Map<String, Object>> refs(ComImage image, List<Instr> instructions,
-                                                  int absoluteAddr) {
+                                                  CodeMap cm, int absoluteAddr) {
         List<Map<String, Object>> list = new ArrayList<>();
         for (Instr ref : StringScanner.findRefs(instructions, absoluteAddr)) {
             if (ref instanceof Instr.Mnemo m) {
@@ -123,8 +135,17 @@ public class ComStringTool implements Tool {
                 r.put("mnemo", m.mnemo());
                 r.put("operands", m.operands().stream()
                         .map(com.example.mcp.x86.Operand::toAssembly).toList());
+                r.put("kind", "directa");
                 list.add(r);
             }
+        }
+        for (int off : StringScanner.findIndirectRefs(image.bytes(), absoluteAddr, cm)) {
+            int abs = image.addressOf(off);
+            var r = new LinkedHashMap<String, Object>();
+            r.put("off", off);
+            r.put("addr", String.format("%04Xh", abs & 0xFFFF));
+            r.put("kind", "indirecta");
+            list.add(r);
         }
         return list;
     }

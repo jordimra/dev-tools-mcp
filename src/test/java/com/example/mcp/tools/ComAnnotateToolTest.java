@@ -139,7 +139,7 @@ class ComAnnotateToolTest {
     }
 
     @Test
-    @DisplayName("D-08: CC → entrada 03h (limitación conocida: CC en datos, spec «INT 3»)")
+    @DisplayName("D-08: CC en flujo de código → entrada 03h (spec «INT 3»)")
     void ccInData() {
         String hex = "00 00 CC 00";
         Map<String, Object> out = JsonUtil.parseObject(
@@ -179,5 +179,45 @@ class ComAnnotateToolTest {
         assertEquals(Boolean.TRUE, c.get(0).get("determinable"));
         assertEquals("03h", c.get(2).get("vector"));
         assertEquals("0Bh", c.get(3).get("function"));
+    }
+
+    // ------------------------------------------------------------------
+    // D-11: clasificación código/data (int_calls limpia + suspected_data)
+    // ------------------------------------------------------------------
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> suspected(Map<String, Object> out) {
+        return (List<Map<String, Object>>) out.get("suspected_data");
+    }
+
+    @Test
+    @DisplayName("D-11 (a): RET en entrada + CD 0B en data → int_calls vacía + suspected_data")
+    void intInDataGoesToSuspected() {
+        Map<String, Object> out = JsonUtil.parseObject(tool.execute(args("bytes_b64", b64("C3 CD 0B"))));
+        assertEquals(0, calls(out).size(), "la INT en data no figura en int_calls");
+        var s = suspected(out);
+        assertEquals(1, s.size());
+        assertEquals("0Bh", s.get(0).get("vector"));
+        assertEquals(Boolean.FALSE, s.get(0).get("determinable"));
+        assertEquals(null, s.get(0).get("function"));
+        assertEquals(null, s.get(0).get("meaning"));
+    }
+
+    @Test
+    @DisplayName("D-11 (b): INT 21h en código (AH=09h) + INT 10h tras RET → int_calls + suspected_data")
+    void codeAndDataSplit() {
+        // 00: MOV AH,09h · 02: INT 21h · 04: RET · 05: 00 · 06: CD 10 (data)
+        Map<String, Object> out = JsonUtil.parseObject(
+                tool.execute(args("bytes_b64", b64("B4 09 CD 21 C3 00 CD 10"))));
+        var c = calls(out);
+        assertEquals(1, c.size(), "solo la INT 21h del código figura en int_calls");
+        assertEquals("21h", c.get(0).get("vector"));
+        assertEquals("09h", c.get(0).get("function"), "AH=09h resuelto para la INT de código");
+        assertEquals(Boolean.TRUE, c.get(0).get("determinable"));
+        var s = suspected(out);
+        assertEquals(1, s.size(), "la CD 10 tras el RET figura en suspected_data");
+        assertEquals("10h", s.get(0).get("vector"));
+        assertEquals(6, ((Number) s.get(0).get("off")).intValue(), "off = offset 6 en el fichero");
+        assertEquals(Boolean.FALSE, s.get(0).get("determinable"));
     }
 }
