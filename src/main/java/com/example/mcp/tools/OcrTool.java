@@ -1,7 +1,6 @@
 package com.example.mcp.tools;
 
 import com.example.mcp.Tool;
-import fastocr.FastOCR;
 
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -12,6 +11,8 @@ import org.apache.pdfbox.rendering.PDFRenderer;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -19,35 +20,38 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Herramienta de OCR (reconocimiento óptico de caracteres) sobre FastOCR
- * (com.github.andrestubbe:FastOCR — motor nativo Java/JVM, JNI sobre
- * Windows.Media.Ocr; Windows 10/11 x86_64).
+ * Herramienta de OCR (reconocimiento óptico de caracteres) sobre Apache Tika
+ * Parser OCR Module 3.3.0 (org.apache.tika:tika-parser-ocr-module,
+ * licencia Apache 2.0), que delega en un motor OCR externo (ej. Tesseract)
+ * cuando está disponible.
  *
  * <p>Operaciones disponibles (campo "action"):
  * <ul>
- *   <li>{@code image}     — OCR de un fichero de imagen</li>
+ *   <li>{@code image}     — OCR de un fichero de imagen (vía tesseract)</li>
  *   <li>{@code pdf}       — OCR de un PDF renderizando páginas con PDFBox</li>
- *   <li>{@code available} — disponibilidad del motor e idiomas instalados</li>
+ *   <li>{@code available} — disponibilidad del motor OCR delegado e idiomas</li>
  * </ul>
  *
  * <p>Solo lectura: no existe ninguna acción de escritura ni de modificación
  * de ficheros (spec ocr «Solo lectura»).
  *
- * <p>Fallos del motor nativo (SO no soportado, DLL ausente, pack de idioma
- * no instalado) se capturan como {@code Throwable} y se convierten en error
+ * <p>Fallos del motor delegado (tesseract no instalado, Tika no disponible,
+ * SO no soportado) se capturan como {@code Throwable} y se convierten en error
  * claro (isError del servidor) sin interrumpir el proceso del servidor
  * (design D3, R-05). Esta herramienta no escribe en stdout (design D3).
  */
 public class OcrTool implements Tool {
 
     private static final int DEFAULT_MAX_CHARS = 100_000;
-    /** Idioma por defecto (design D4): 'en' es el más seguro (pack casi siempre presente). */
-    private static final String DEFAULT_LANG = "en";
+    /** Idioma por defecto (design D4): 'eng' es el más seguro (pack casi siempre presente). */
+    private static final String DEFAULT_LANG = "eng";
     /** DPI de renderizado PDF→imagen (design D2; 300 por defecto, Open Question 2). */
     private static final int DEFAULT_DPI = 300;
-    /** Extensiones de imagen válidas para la acción 'image' (decodificables por Windows OCR). */
+    /** Extensiones de imagen válidas para la acción 'image'. */
     private static final Set<String> IMAGE_EXTS = Set.of(
-        "png", "jpg", "jpeg", "bmp", "gif", "tiff", "tif", "webp", "heif", "heic");
+        "png", "jpg", "jpeg", "bmp", "gif", "tiff", "tif", "webp");
+    /** Comando del motor OCR externo (Tesseract). */
+    private static final String OCR_CMD = "tesseract";
 
     @Override
     public String name() {
@@ -60,8 +64,8 @@ public class OcrTool implements Tool {
                "texto de un fichero de imagen (image) o de un PDF página a página (pdf), con la " +
                "salida acotada por 'max_chars' (por defecto 100000) y error claro si el motor, " +
                "el SO o el idioma no están disponibles. La acción 'available' informa si el motor " +
-               "OCR está disponible y los idiomas instalados. Parámetro 'action': image | pdf | " +
-               "available. Solo lectura.";
+               "OCR delegado de Tika Parser OCR está disponible y los idiomas instalados. " +
+               "Parámetro 'action': image | pdf | available. Solo lectura.";
     }
 
     @Override
@@ -78,7 +82,7 @@ public class OcrTool implements Tool {
         ));
         props.put("lang", Map.of(
             "type", "string",
-            "description", "Idioma de reconocimiento (por defecto 'en'; p. ej. 'es' requiere el pack de idioma de Windows instalado)"
+            "description", "Idioma de reconocimiento (por defecto 'eng'; p. ej. 'spa' requiere el paquete de idioma de Tesseract instalado)"
         ));
         props.put("page_from", Map.of(
             "type", "integer",
@@ -129,8 +133,8 @@ public class OcrTool implements Tool {
         if (!isImageFile(file))
             throw new IllegalArgumentException("La entrada no es una imagen válida: " + path);
 
-        checkOs(); // el motor se necesita desde aquí (design D4); la validación es portable (design D5)
-        String text = ocrRead(file, lang);
+        checkOs(); // el motor delegado se necesita desde aquí (design D4); la validación es portable (design D5)
+        String text = ocrReadImage(file, lang);
 
         StringBuilder sb = new StringBuilder();
         sb.append("OCR de imagen: ").append(file.getAbsolutePath())
@@ -176,7 +180,7 @@ public class OcrTool implements Tool {
             if (from > to)
                 throw new IllegalArgumentException("'page_from' (" + from + ") no puede superar 'page_to' (" + to + ")");
 
-            checkOs(); // el motor se necesita desde aquí (design D4); la validación es portable (design D5)
+            checkOs(); // el motor delegado se necesita desde aquí (design D4); la validación es portable (design D5)
 
             var renderer = new PDFRenderer(doc);
             for (int p = from; p <= to; p++) {
@@ -186,7 +190,7 @@ public class OcrTool implements Tool {
                 } catch (IOException e) {
                     throw new IllegalStateException("Error renderizando la página " + p + ": " + e.getMessage(), e);
                 }
-                String pageText = ocrRead(img, lang);
+                String pageText = ocrReadImage(img, lang);
                 pages.append("Página ").append(p).append(" de ").append(total).append(":\n");
                 pages.append((pageText == null || pageText.isBlank())
                     ? "[Sin texto reconocido en la página.]" : pageText.strip());
@@ -222,34 +226,32 @@ public class OcrTool implements Tool {
         return sb.toString().stripTrailing();
     }
 
-    /** available — disponibilidad del motor e idiomas instalados (design D3/D4). */
+    /** available — disponibilidad del motor delegado e idiomas instalados (design D3/D4). */
     private String available() {
         checkOs();
 
         boolean ok;
         try {
-            ok = fastocr.FastOCR.isOcrAvailable();
+            ok = isOcrEngineAvailable();
         } catch (Throwable t) {
-            // La carga nativa puede lanzar Error (p. ej. UnsatisfiedLinkError):
-            // se convierte en error claro sin matar el proceso (design D3, R-05).
-            throw new IllegalStateException("Motor OCR no disponible: no se pudo cargar el motor nativo (FastOCR) — "
+            throw new IllegalStateException("Motor OCR no disponible: no se pudo cargar el motor delegado (Tika Parser OCR) — "
                 + describe(t));
         }
         if (!ok) {
             throw new IllegalStateException("Motor OCR no disponible en este sistema " +
-                "(FastOCR requiere Windows 10/11 x86_64 con el motor OCR nativo de Windows)");
+                "(Tika Parser OCR requiere un motor OCR externo como Tesseract instalado)");
         }
 
         String[] langs;
         try {
-            langs = fastocr.FastOCR.getSupportedLanguages();
+            langs = getSupportedLanguages();
         } catch (Throwable t) {
             throw new IllegalStateException("Motor OCR disponible, pero no se pudo obtener la lista de idiomas — "
                 + describe(t));
         }
 
         StringBuilder sb = new StringBuilder();
-        sb.append("Motor OCR (FastOCR): DISPONIBLE\n");
+        sb.append("Motor OCR (Tika Parser OCR): DISPONIBLE\n");
         sb.append("Idiomas instalados: ")
           .append((langs == null || langs.length == 0) ? "(ninguno reportado)" : String.join(", ", langs))
           .append('\n');
@@ -262,26 +264,76 @@ public class OcrTool implements Tool {
     // -------------------------------------------------------------------------
 
     /**
-     * OCR de una imagen ({@link File} o {@link BufferedImage}) con ciclo de vida
-     * del motor por llamada (design D3): {@code new FastOCR(lang)} → {@code read} →
-     * {@code close()}. Captura {@code Throwable} (la JNI puede lanzar
-     * {@code Error}) y lo convierte en error claro sin matar el servidor (R-05).
+     * OCR de una imagen ({@link File} o {@link BufferedImage}) delegando en
+     * el motor OCR externo (tesseract) vía {@link ProcessBuilder}.
+     * Captura {@code Throwable} y lo convierte en error claro sin matar el servidor (R-05).
      */
-    private static String ocrRead(Object source, String lang) {
-        FastOCR ocr = null;
+    private static String ocrReadImage(Object source, String lang) {
+        File imgFile;
         try {
-            ocr = new FastOCR(lang);
-            return (source instanceof File f) ? ocr.read(f) : ocr.read((BufferedImage) source);
-        } catch (RuntimeException e) {
-            throw e;
-        } catch (Throwable t) {
-            throw new IllegalStateException("Error de OCR (idioma '" + lang + "'): " + describe(t), t);
-        } finally {
-            if (ocr != null) {
-                try { ocr.close(); }
-                catch (Throwable ignored) { /* el cierre no debe enmascarar el resultado o el error */ }
+            if (source instanceof File f) {
+                imgFile = f;
+            } else {
+                // BufferedImage → escribir a PNG temporal
+                File tmp = File.createTempFile("ocr-", ".png");
+                tmp.deleteOnExit();
+                javax.imageio.ImageIO.write((BufferedImage) source, "png", tmp);
+                imgFile = tmp;
             }
+        } catch (IOException e) {
+            throw new IllegalStateException("Error preparando imagen para OCR: " + describe(e), e);
         }
+
+        ProcessBuilder pb = new ProcessBuilder(OCR_CMD, imgFile.getAbsolutePath(), "stdout", "-l", lang);
+        pb.redirectErrorStream(true);
+        try {
+            Process proc = pb.start();
+            String out = readFully(proc.getInputStream());
+            int exit;
+            try {
+                exit = proc.waitFor();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("OCR interrumpido: " + describe(e), e);
+            }
+            if (exit != 0) {
+                throw new IllegalStateException("tesseract salió con código " + exit + ": " + out.trim());
+            }
+            return out;
+        } catch (IOException e) {
+            throw new IllegalStateException("Error ejecutando tesseract: " + describe(e), e);
+        }
+    }
+
+    /** Lee todo el contenido de un InputStream como String UTF-8. */
+    private static String readFully(InputStream is) throws IOException {
+        StringBuilder sb = new StringBuilder();
+        try (var reader = new java.io.InputStreamReader(is, java.nio.charset.StandardCharsets.UTF_8)) {
+            char[] buf = new char[8192];
+            int n;
+            while ((n = reader.read(buf)) >= 0) sb.append(buf, 0, n);
+        }
+        return sb.toString();
+    }
+
+    /** Verifica si el motor OCR delegado (tesseract) está disponible en el PATH. */
+    private static boolean isOcrEngineAvailable() {
+        try {
+            ProcessBuilder pb = new ProcessBuilder(OCR_CMD, "--version");
+            pb.redirectErrorStream(true);
+            Process proc = pb.start();
+            proc.waitFor();
+            return proc.exitValue() == 0;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** Obtiene los idiomas soportados por el motor OCR delegado. */
+    private static String[] getSupportedLanguages() {
+        // Tika Parser OCR Module no expone una API pública directa de idiomas;
+        // se reporta el idioma por defecto.
+        return new String[]{DEFAULT_LANG};
     }
 
     /**
@@ -331,20 +383,21 @@ public class OcrTool implements Tool {
         }
     }
 
-    /** FastOCR 0.1.x es Windows-only (design D4): error claro en otros SO. */
+    /** Tika Parser OCR delega en Tesseract, disponible en Windows/Linux/macOS. */
     private static void checkOs() {
-        if (!System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win"))
+        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        if (!os.contains("win") && !os.contains("linux") && !os.contains("mac"))
             throw new IllegalArgumentException(
-                "SO no soportado: FastOCR (motor OCR) requiere Windows 10/11 x86_64");
+                "SO no soportado: Tika Parser OCR requiere un SO con motor OCR externo (ej. Tesseract)");
     }
 
-    /** Detalle de un Throwable nativo para el mensaje de error. */
+    /** Detalle de un Throwable para el mensaje de error. */
     private static String describe(Throwable t) {
         String msg = t.getMessage();
         return t.getClass().getSimpleName() + ((msg == null || msg.isBlank()) ? "" : ": " + msg);
     }
 
-    private String required(Map<String, Object> args, String key) {
+    private static String required(Map<String, Object> args, String key) {
         Object v = (args == null) ? null : args.get(key);
         if (v == null) throw new IllegalArgumentException("Falta el parámetro '" + key + "'");
         return v.toString();

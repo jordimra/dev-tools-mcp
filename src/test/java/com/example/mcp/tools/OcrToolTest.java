@@ -1,6 +1,5 @@
 package com.example.mcp.tools;
 
-import fastocr.FastOCR;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
@@ -139,7 +138,7 @@ class OcrToolTest {
     @Test
     @DisplayName("image: imagen sintética (Java2D, texto conocido) → texto reconocido (assert tolerante)")
     void imageReconoceTexto() throws IOException {
-        assumeTrue(FastOCR.isOcrAvailable(), "motor OCR no disponible en esta máquina");
+        assumeTrue(isOcrAvailable(), "motor OCR no disponible en esta máquina");
         Path img = tmp.resolve("texto.png");
         writeTextImage(img, "Hello OCR World 1234", 1400, 320, 90);
 
@@ -155,7 +154,7 @@ class OcrToolTest {
     @Test
     @DisplayName("image: texto reconocido > max_chars → salida truncada con aviso explícito")
     void imageTruncadoConAviso() throws IOException {
-        assumeTrue(FastOCR.isOcrAvailable(), "motor OCR no disponible en esta máquina");
+        assumeTrue(isOcrAvailable(), "motor OCR no disponible en esta máquina");
         StringBuilder frase = new StringBuilder();
         for (int i = 1; i <= 12; i++)
             frase.append("Linea ").append(i).append(": reconocimiento optico de caracteres numero ").append(i).append(" ");
@@ -234,7 +233,7 @@ class OcrToolTest {
     @Test
     @DisplayName("pdf: PDF sintético de 2 páginas → texto de cada página con su número (assert tolerante)")
     void pdfReconoceTexto() throws IOException {
-        assumeTrue(FastOCR.isOcrAvailable(), "motor OCR no disponible en esta máquina");
+        assumeTrue(isOcrAvailable(), "motor OCR no disponible en esta máquina");
         Path p = tmp.resolve("texto.pdf");
         writePdfWithText(p, "Zebra Quick 9876", "Fox Trot 555");
 
@@ -250,7 +249,7 @@ class OcrToolTest {
     @Test
     @DisplayName("pdf: rango page_from/page_to → solo se devuelven esas páginas")
     void pdfRangoPaginas() throws IOException {
-        assumeTrue(FastOCR.isOcrAvailable(), "motor OCR no disponible en esta máquina");
+        assumeTrue(isOcrAvailable(), "motor OCR no disponible en esta máquina");
         Path p = tmp.resolve("rango.pdf");
         writePdfWithText(p, "Alfa Romeo 111", "Bravo Hotel 222");
 
@@ -323,5 +322,18 @@ class OcrToolTest {
         if (line.length() > 0) g.drawString(line.toString(), 50, y);
         g.dispose();
         ImageIO.write(b, "png", img.toFile());
+    }
+
+    /** Verifica si el motor OCR delegado (tesseract) está disponible en el PATH. */
+    private static boolean isOcrAvailable() {
+        try {
+            ProcessBuilder pb = new ProcessBuilder("tesseract", "--version");
+            pb.redirectErrorStream(true);
+            Process proc = pb.start();
+            proc.waitFor();
+            return proc.exitValue() == 0;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 }

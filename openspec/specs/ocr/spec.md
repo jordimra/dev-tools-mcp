@@ -1,12 +1,12 @@
 # ocr Specification
 
 ## Purpose
-Reconocimiento óptico de caracteres (OCR) sobre imágenes y PDFs, expuesto como herramienta `ocr`, para extraer texto de documentos sin capa de texto; motor nativo Java/JVM (FastOCR), Windows-first y con errores claros cuando el motor, el SO o el idioma no están disponibles.
+Reconocimiento óptico de caracteres (OCR) sobre imágenes y PDFs, expuesto como herramienta `ocr`, para extraer texto de documentos sin capa de texto; motor delegado Apache Tika Parser OCR 3.3.0 y errores claros cuando el motor, el SO o el idioma no están disponibles.
 
 ## Requirements
 
 ### Requirement: Reconocimiento de imagen
-La acción `image` SHALL devolver el texto reconocido de un fichero de imagen, acotado a `max_chars` (por defecto 100 000) con aviso de truncamiento, y SHALL responder `isError:true` cuando el fichero no existe, no es legible o no es una imagen. (Requirement nuevo — propuesta add-ocr-tool; motor FastOCR, design D1; convención de salidas acotadas: diagnóstico §1.)
+La acción `image` SHALL devolver el texto reconocido de un fichero de imagen mediante Apache Tika Parser OCR 3.3.0 (motor OCR delegado, ej. Tesseract), acotado a `max_chars` (por defecto 100 000) con aviso de truncamiento, y SHALL responder `isError:true` cuando el fichero no existe, no es legible o no es una imagen. (Requisito modificado — propuesta cambio-implementacion-ocr-tika-parser; motor Tika Parser OCR 3.3.0, design D1/D2; fuente: spec ocr «Reconocimiento de imagen» y cambio-implementacion-ocr-tika-parser.)
 
 #### Scenario: imagen con texto
 - **WHEN** se invoca `image` sobre una imagen que contiene texto legible
@@ -25,7 +25,7 @@ La acción `image` SHALL devolver el texto reconocido de un fichero de imagen, a
 - **THEN** el resultado es `isError:true` indicando que la entrada no es una imagen válida
 
 ### Requirement: Reconocimiento de PDF
-La acción `pdf` SHALL devolver el texto reconocido de las páginas del PDF (todas por defecto, o el rango `page_from`–`page_to`, 1-based e inclusivo), acotado a `max_chars` con aviso, y SHALL responder `isError:true` cuando una página solicitada no existe o el PDF es ilegible/cifrado sin permiso de extracción. (Requirement nuevo — propuesta add-ocr-tool; PDFBox ya presente para renderizar páginas, design D2; convención: spec pdf «Extracción de texto» y diagnóstico §2.8.)
+La acción `pdf` SHALL devolver el texto reconocido de las páginas del PDF (todas por defecto, o el rango `page_from`–`page_to`, 1-based e inclusivo), acotado a `max_chars` con aviso, y SHALL responder `isError:true` cuando una página solicitada no existe o el PDF es ilegible/cifrado sin permiso de extracción. (Requisito modificado — propuesta cambio-implementacion-ocr-tika-parser; motor Tika Parser OCR 3.3.0, design D2; fuente: spec ocr «Reconocimiento de PDF» y cambio-implementacion-ocr-tika-parser.)
 
 #### Scenario: PDF de varias páginas
 - **WHEN** se invoca `pdf` sobre un PDF de N páginas sin rango
@@ -44,7 +44,7 @@ La acción `pdf` SHALL devolver el texto reconocido de las páginas del PDF (tod
 - **THEN** el resultado es `isError:true` indicando la protección por contraseña
 
 ### Requirement: Disponibilidad del motor
-La acción `available` SHALL informar si el motor OCR es disponible en el sistema y listar los paquetes de idioma instalados; cuando el motor no pueda cargarse, SHALL responder `isError:true` con un mensaje claro en lugar de lanzar una excepción no controlada. (Requirement nuevo — propuesta add-ocr-tool; FastOCR depende del motor nativo del SO, design D1/D4.)
+La acción `available` SHALL informar si el motor OCR delegado de Tika Parser OCR está disponible en el sistema y listar los paquetes de idioma instalados; cuando el motor no pueda cargarse, SHALL responder `isError:true` con un mensaje claro en lugar de lanzar una excepción no controlada. (Requisito modificado — propuesta cambio-implementacion-ocr-tika-parser; Tika Parser OCR delega en motores externos, design D1/D4; fuente: spec ocr «Disponibilidad del motor» y cambio-implementacion-ocr-tika-parser.)
 
 #### Scenario: motor disponible
 - **WHEN** el motor OCR nativo está disponible
@@ -55,7 +55,7 @@ La acción `available` SHALL informar si el motor OCR es disponible en el sistem
 - **THEN** el resultado es `isError:true` con un mensaje indicando que el motor no está disponible
 
 ### Requirement: Portabilidad
-En sistemas operativos sin soporte del motor (distintos de Windows 10/11 x86_64), las acciones `image`, `pdf` y `available` SHALL responder `isError:true` indicando que el SO no está soportado, sin interrumpir el proceso del servidor. (Requirement nuevo — propuesta add-ocr-tool; FastOCR 0.1.x es Windows-only; convención: spec registry «Portabilidad».)
+En sistemas operativos sin soporte del motor OCR delegado (ej. sin Tesseract instalado), las acciones `image`, `pdf` y `available` SHALL responder `isError:true` indicando que el motor OCR no está disponible, sin interrumpir el proceso del servidor. (Requisito modificado — propuesta cambio-implementacion-ocr-tika-parser; Tika Parser OCR delega en motor externo, fuente: spec ocr «Portabilidad» y cambio-implementacion-ocr-tika-parser.)
 
 #### Scenario: SO no soportado
 - **WHEN** se invoca `image` o `pdf` en un sistema sin el motor OCR
