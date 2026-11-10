@@ -172,19 +172,15 @@ public final class X86Decoder {
                     ? instr(code, start, 1, "LEAVE", List.of(), prefixes)
                     : new Instr.Db(start, code[start]);
 
-            // --- PUSH/POP de segmento (06/07/17/27 solo 186+; 0E/16 en 8086) ---
-            case 0x06 -> cpu.is186Plus() ? instr(code, start, 1, "PUSH ES", List.of(), prefixes)
-                    : new Instr.Db(start, code[start]);
-            case 0x07 -> cpu.is186Plus() ? instr(code, start, 1, "POP ES", List.of(), prefixes)
-                    : new Instr.Db(start, code[start]);
-            case 0x17 -> cpu.is186Plus() ? instr(code, start, 1, "POP SS", List.of(), prefixes)
-                    : new Instr.Db(start, code[start]);
-            case 0x27 -> cpu.is186Plus() ? instr(code, start, 1, "POP DS", List.of(), prefixes)
-                    : new Instr.Db(start, code[start]);
-            // PUSH SS/CS (0E/16) son válidas en 8086; PUSH DS (2E) coincide con
-            // el prefijo de segmento CS y el decodificador la trata como prefijo
-            case 0x0E -> instr(code, start, 1, "PUSH SS", List.of(), prefixes);
-            case 0x16 -> instr(code, start, 1, "PUSH CS", List.of(), prefixes);
+            // --- PUSH/POP de segmento: 06/07/0E/16/17/27 válidos en 8086 (D-14) ---
+            case 0x06 -> instr(code, start, 1, "PUSH ES", List.of(), prefixes);
+            case 0x07 -> instr(code, start, 1, "POP ES", List.of(), prefixes);
+            case 0x17 -> instr(code, start, 1, "POP SS", List.of(), prefixes);
+            case 0x27 -> instr(code, start, 1, "POP DS", List.of(), prefixes);
+            // 0E/16 válidos en 8086 (PUSH CS / PUSH DS); PUSH SS no existe
+            // como opcode en x86 (antes se mostraban con mnemónicos intercambiados)
+            case 0x0E -> instr(code, start, 1, "PUSH CS", List.of(), prefixes);
+            case 0x16 -> instr(code, start, 1, "PUSH DS", List.of(), prefixes);
             case 0x9C -> instr(code, start, 1, "PUSHF", List.of(), prefixes);
             case 0x9D -> instr(code, start, 1, "POPF", List.of(), prefixes);
             // --- PUSH/IMUL 60-6B: 80186+ (en 8086 undefined → DB) ---
@@ -220,7 +216,7 @@ public final class X86Decoder {
             case 0xE0 -> relTarget(code, p, 1, "LOOPNE", prefixes, start);
             case 0xE1 -> relTarget(code, p, 1, "LOOPE", prefixes, start);
             case 0xE2 -> relTarget(code, p, 1, "LOOP", prefixes, start);
-            case 0xE3 -> instr(code, start, 1, "JCXZ", List.of(), prefixes);
+            case 0xE3 -> relTarget(code, p, 1, "JCXZ", prefixes, start); // D-13: E3 consume rel8 (2 bytes)
             case 0xE4 -> inImm8(code, p, AL, prefixes, start);
             case 0xE5 -> inImm8(code, p, AX, prefixes, start);
             case 0xE6 -> outImm8(code, p, AL, prefixes, start);

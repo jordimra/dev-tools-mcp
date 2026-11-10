@@ -18,7 +18,9 @@ import java.util.Map;
  * cadenas terminadas en {@code $} y corridas ASCII de un .COM, con sus
  * referencias: directas ({@code LEA}/{@code MOV}, {@code kind:"directa"})
  * e indirectas (palabras de 16 bits en data, p. ej. tablas de punteros,
- * {@code kind:"indirecta"} — design D1/D6, D-12).
+ * {@code kind:"indirecta"} — design D1/D6, D-12). Con {@code include_mid_run:true}
+ * (defecto {@code false}) las indirectas incluyen los punteros a la mitad
+ * de una corrida, con {@code access_offset} (design D-D, D-16).
  *
  * <p>Los errores de entrada son {@link IllegalArgumentException}; el
  * servidor los responde con {@code isError:true}.
@@ -38,7 +40,9 @@ public class ComStringTool implements Tool {
                "(convención INT 21h/09h) y corridas ASCII imprimibles de longitud mínima " +
                "configurable (min_len, def. 4), cada una con offset, longitud, texto y sus " +
                "referencias (si las hay): directas LEA/MOV (kind:directa, con mnemónico y " +
-               "operandos) e indirectas desde tablas de punteros en data (kind:indirecta).";
+               "operandos) e indirectas desde tablas de punteros en data (kind:indirecta). " +
+               "Con include_mid_run:true (defecto false) se incluyen también los punteros " +
+               "a la mitad de una corrida, con access_offset (desplazamiento dentro de la corrida).";
     }
 
     @Override
@@ -54,7 +58,12 @@ public class ComStringTool implements Tool {
                 "min_len",     Map.of("type", "integer",
                                       "description", "Longitud mínima de corrida ASCII (defecto 4)"),
                 "max_strings", Map.of("type", "integer",
-                                      "description", "Defecto 500, tope 5000")
+                                      "description", "Defecto 500, tope 5000"),
+                "include_mid_run", Map.of("type", "boolean",
+                                      "description",
+                                      "Defecto false. Con true, las referencias indirectas incluyen " +
+                                          "los punteros a la mitad de una corrida " +
+                                          "(access_offset = P - start; 0 al inicio)")
             )),
             "required", List.of()
         ));
@@ -72,6 +81,7 @@ public class ComStringTool implements Tool {
         }
         int maxStrings = Math.max(1, Math.min(
             optInt(args, "max_strings", DEFAULT_MAX_STRINGS), LIMIT_MAX_STRINGS));
+        boolean includeMidRun = optBool(args, "include_mid_run", false);
 
         // Corridas (valida min_len > 0 como defensa en profundidad)
         List<StringScanner.Hit> all = StringScanner.scan(image.bytes(), minLen);
@@ -85,6 +95,11 @@ public class ComStringTool implements Tool {
         List<Instr> instructions = decodeAll(image);
         // Código/data para las referencias indirectas (design D1, D-12)
         CodeMap cm = CodeMap.compute(image);
+        // Referencias a mitad de corrida (design D-D, D-16): una pasada por
+        // palabras de data sobre TODAS las corridas (incluso las truncadas)
+        Map<StringScanner.Hit, List<StringScanner.IndirectRef>> midRunRefs = includeMidRun
+                ? StringScanner.findMidRunRefs(image.bytes(), image.origin(), all, cm)
+                : Map.of();
 
         List<Map<String, Object>> strings = new ArrayList<>(hits.size());
         for (StringScanner.Hit h : hits) {
@@ -96,7 +111,7 @@ public class ComStringTool implements Tool {
             s.put("kind", h.dollarTerminated() ? "$-terminada" : "ascii");
             s.put("length", h.length());
             s.put("text", h.text());
-            s.put("refs", refs(image, instructions, cm, abs));
+            s.put("refs", refs(image, instructions, cm, h, abs, includeMidRun, midRunRefs));
             strings.add(s);
         }
 
@@ -120,10 +135,15 @@ public class ComStringTool implements Tool {
      * Referencias de la cadena (spec com-strings «Referencias desde el
      * código»): directas ({@code LEA}/{@code MOV} con {@code kind:"directa"}
      * y mnemónico/operandos) + indirectas (palabras de 16 bits en data con
-     * {@code kind:"indirecta"}, sin mnemónico/operandos).
+     * {@code kind:"indirecta"}). Con {@code includeMidRun}, las indirectas
+     * incluyen los punteros a la mitad de la corrida, con
+     * {@code access_offset} (design D-D, D-16); sin él, solo los punteros al
+     * inicio (comportamiento actual, sin campo {@code access_offset}).
      */
     private static List<Map<String, Object>> refs(ComImage image, List<Instr> instructions,
-                                                  CodeMap cm, int absoluteAddr) {
+                                                   CodeMap cm, StringScanner.Hit hit,
+                                                   int absoluteAddr, boolean includeMidRun,
+                                                   Map<StringScanner.Hit, List<StringScanner.IndirectRef>> midRunRefs) {
         List<Map<String, Object>> list = new ArrayList<>();
         for (Instr ref : StringScanner.findRefs(instructions, absoluteAddr)) {
             if (ref instanceof Instr.Mnemo m) {
@@ -139,13 +159,26 @@ public class ComStringTool implements Tool {
                 list.add(r);
             }
         }
-        for (int off : StringScanner.findIndirectRefs(image.bytes(), absoluteAddr, cm)) {
-            int abs = image.addressOf(off);
-            var r = new LinkedHashMap<String, Object>();
-            r.put("off", off);
-            r.put("addr", String.format("%04Xh", abs & 0xFFFF));
-            r.put("kind", "indirecta");
-            list.add(r);
+        if (includeMidRun) {
+            // Indirectas al inicio (access_offset:0) y a la mitad de la corrida
+            for (StringScanner.IndirectRef r : midRunRefs.getOrDefault(hit, List.of())) {
+                int abs = image.addressOf(r.offset());
+                var e = new LinkedHashMap<String, Object>();
+                e.put("off", r.offset());
+                e.put("addr", String.format("%04Xh", abs & 0xFFFF));
+                e.put("kind", "indirecta");
+                e.put("access_offset", r.accessOffset());
+                list.add(e);
+            }
+        } else {
+            for (int off : StringScanner.findIndirectRefs(image.bytes(), absoluteAddr, cm)) {
+                int abs = image.addressOf(off);
+                var r = new LinkedHashMap<String, Object>();
+                r.put("off", off);
+                r.put("addr", String.format("%04Xh", abs & 0xFFFF));
+                r.put("kind", "indirecta");
+                list.add(r);
+            }
         }
         return list;
     }
@@ -173,5 +206,16 @@ public class ComStringTool implements Tool {
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException("El valor de '" + key + "' debe ser un entero: " + v);
         }
+    }
+
+    /** Booleano opcional (Boolean o String "true"/"false") con valor por defecto. */
+    private static boolean optBool(Map<String, Object> args, String key, boolean def) {
+        Object v = args == null ? null : args.get(key);
+        if (v == null) return def;
+        if (v instanceof Boolean b) return b;
+        String s = v.toString().trim();
+        if (s.equalsIgnoreCase("true")) return true;
+        if (s.equalsIgnoreCase("false")) return false;
+        throw new IllegalArgumentException("El valor de '" + key + "' debe ser true/false: " + v);
     }
 }

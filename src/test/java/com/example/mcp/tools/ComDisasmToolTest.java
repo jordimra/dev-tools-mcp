@@ -157,21 +157,15 @@ class ComDisasmToolTest {
     }
 
     @Test
-    @DisplayName("byte 06: DB en 8086 (reservado) · PUSH ES en 80186 (spec «opcode reservado según CPU»)")
-    void pushEsGatedByCpu() {
+    @DisplayName("byte 06: PUSH ES en 8086/80186/v20 (D-14: 8086 válido; antes era DB en 8086)")
+    void pushEsAllCpus() {
         byte[] code = {(byte) 0x06, (byte) 0xC3};
-        Map<String, Object> out86 = JsonUtil.parseObject(tool.execute(args(
-                "bytes_b64", b64(code), "cpu", "8086", "mode", "linear")));
-        assertEquals("DB", insns(out86, 0).get("mnemo"));
-
-        Map<String, Object> out186 = JsonUtil.parseObject(tool.execute(args(
-                "bytes_b64", b64(code), "cpu", "80186", "mode", "linear")));
-        assertEquals("PUSH ES", insns(out186, 0).get("mnemo"));
-        assertEquals("80186", out186.get("cpu"));
-
-        Map<String, Object> outV20 = JsonUtil.parseObject(tool.execute(args(
-                "bytes_b64", b64(code), "cpu", "v20", "mode", "linear")));
-        assertEquals("PUSH ES", insns(outV20, 0).get("mnemo"));
+        for (String cpu : new String[]{"8086", "80186", "v20"}) {
+            Map<String, Object> out = JsonUtil.parseObject(tool.execute(args(
+                    "bytes_b64", b64(code), "cpu", cpu, "mode", "linear")));
+            assertEquals("PUSH ES", insns(out, 0).get("mnemo"), "cpu " + cpu);
+            assertEquals(cpu, out.get("cpu"));
+        }
     }
 
     @Test

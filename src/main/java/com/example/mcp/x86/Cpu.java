@@ -4,8 +4,10 @@ package com.example.mcp.x86;
  * CPU objetivo para el desensamblado de .COM (16 bits).
  *
  * <p>El gating de opcodes (design D3) se basa en {@link #is186Plus()}:
- * las instrucciones del 80186/V20 (PUSH ES, POP ES, PUSHF, POPF, ENTER,
- * LEAVE, ...) solo se reconocen con esas CPUs; en 8086 producen {@code DB}.
+ * las instrucciones nuevas del 80186/V20 (PUSHA/POPA, la familia {@code 60h-6Bh},
+ * ENTER, LEAVE y los subopcodes {@code 0F} de 80186) solo se reconocen con esas
+ * CPUs; en 8086 producen {@code DB}. Los PUSH/POP de segmento básicos
+ * (PUSH ES/CS/DS, POP ES/SS/DS) y PUSHF/POPF son válidos también en 8086 (D-14).
  */
 public enum Cpu {
 

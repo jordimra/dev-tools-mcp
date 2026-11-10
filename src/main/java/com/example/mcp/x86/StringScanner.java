@@ -37,6 +37,14 @@ public final class StringScanner {
     public record Hit(int offset, int length, boolean dollarTerminated, String text) {
     }
 
+    /**
+     * Referencia indirecta a una corrida (design D-D, D-16): offset de buffer
+     * (0-based) de la palabra puntero y desplazamiento dentro de la corrida
+     * ({@code 0} si apunta al inicio, {@code >0} si apunta a su interior).
+     */
+    public record IndirectRef(int offset, int accessOffset) {
+    }
+
     private StringScanner() {}
 
     /**
@@ -141,5 +149,57 @@ public final class StringScanner {
     private static boolean isPrintable(byte b) {
         int v = b & 0xFF;
         return v == 0x09 || (v >= 0x20 && v <= 0x7E);
+    }
+
+    /**
+     * Referencias indirectas a **cualquier punto** de una corrida máxima
+     * (design D-D, D-16, residual de D-12; spec com-strings «Referencias
+     * indirectas a mitad de corrida»): una pasada por todas las palabras de
+     * 16 bits en data (offsets con {@code !cm.isCode(off)}, alineados e
+     * impares, como {@link #findIndirectRefs}); para cada valor
+     * {@code P16 = palabra & 0xFFFF} (dirección absoluta) se localiza por
+     * búsqueda binaria la corrida cuyo span absoluto
+     * {@code [origin + start, origin + start + len)} la contiene, y se emite
+     * {@code (corrida, off, accessOffset = P16 - (origin + start))}.
+     *
+     * <p>Cada palabra apunta a como máximo una corrida (las corridas máximas
+     * no se solapan). Coste: O(palabras · log corridas + nº de refs).
+     *
+     * <p>Limitación documentada: sin manejo de rebobinado de 16 bits en spans
+     * junto a {@code 0x10000} (caso degenerado en un .COM, donde
+     * {@code origin + tamaño ≤ 64 KB}).
+     *
+     * @param code   bytes del binario
+     * @param origin origen de la imagen (dirección absoluta de {@code code[0]})
+     * @param hits   corridas detectadas (ordenadas por offset, como las devuelve {@link #scan})
+     * @param cm     mapa código/data de la imagen
+     * @return corridas con al menos una referencia → lista de referencias
+     */
+    public static java.util.Map<Hit, List<IndirectRef>> findMidRunRefs(
+            byte[] code, int origin, List<Hit> hits, CodeMap cm) {
+        int n = hits.size();
+        int[] starts = new int[n]; // inicio absoluto de cada corrida
+        int[] ends = new int[n];   // fin absoluto exclusivo
+        for (int i = 0; i < n; i++) {
+            starts[i] = origin + hits.get(i).offset();
+            ends[i] = starts[i] + hits.get(i).length();
+        }
+        var byHit = new java.util.IdentityHashMap<Hit, List<IndirectRef>>();
+        for (int off = 0; off + 1 < code.length; off++) {
+            if (cm.isCode(off)) {
+                continue; // en código: el inmediato ya es una referencia directa
+            }
+            int p16 = (code[off] & 0xFF) | ((code[off + 1] & 0xFF) << 8);
+            // Última corrida con start <= P16 (starts ascendentes)
+            int idx = Arrays.binarySearch(starts, p16);
+            if (idx < 0) {
+                idx = -idx - 2;
+            }
+            if (idx >= 0 && p16 < ends[idx]) {
+                byHit.computeIfAbsent(hits.get(idx), h -> new ArrayList<>())
+                        .add(new IndirectRef(off, p16 - starts[idx]));
+            }
+        }
+        return byHit;
     }
 }

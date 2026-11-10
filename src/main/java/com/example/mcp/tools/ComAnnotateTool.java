@@ -31,6 +31,14 @@ import java.util.Set;
  * {@code suspected_data}, con {@code function}/{@code meaning}/{@code ah}
  * nulos y {@code determinable:false}.
  *
+ * <p>Vía de promoción local independiente de CodeMap (doc 11 Fija 1, D-15):
+ * una INT en data se promueve a {@code int_calls} si su vector está en
+ * {@link #KNOWN_DOS_BIOS_VECTORS} (lista curada DOS/BIOS 1983) y, además, o
+ * bien el vector no lleva número de función en AH ({@link #NO_AH_VECTORS}), o
+ * bien AH es determinable por dataflow local (mismo bloque básico, ventana
+ * ≤{@value #LOCAL_WINDOW_BYTES} bytes anteriores a la INT). El resto queda en
+ * {@code suspected_data}.
+ *
  * <p>Los errores de entrada son {@link IllegalArgumentException}; el servidor
  * los responde con {@code isError:true}.
  */
@@ -40,6 +48,17 @@ public class ComAnnotateTool implements Tool {
     private static final Set<String> TERMINATORS =
             Set.of("RET", "RETF", "JMP", "CALL", "HLT", "INT");
 
+    /** Lista curada de vectores DOS/BIOS (época 1983) para la promoción local (doc 11 Fija 1). */
+    static final Set<Integer> KNOWN_DOS_BIOS_VECTORS = Set.of(
+            0x10, 0x16, 0x1A, 0x1C, 0x1D, 0x1E, 0x1F,
+            0x20, 0x21, 0x22, 0x2A, 0x2B, 0x2C, 0x2D);
+
+    /** Vectores de la lista que no llevan número de función en AH (DEC-6). */
+    static final Set<Integer> NO_AH_VECTORS = Set.of(0x20, 0x22, 0x2A, 0x2B, 0x2C, 0x2D);
+
+    /** Ventana (bytes) anteriores a la INT para el dataflow local de AH (doc 11 Fija 1). */
+    private static final int LOCAL_WINDOW_BYTES = 16;
+
     @Override
     public String name() { return "annotate_dos_calls"; }
 
@@ -48,8 +67,10 @@ public class ComAnnotateTool implements Tool {
         return "Anota las interrupciones DOS/BIOS (INT) de un ejecutable .COM: vector de " +
                "interrupción y, cuando el número de función (AH/AX) es determinable por análisis " +
                "local del mismo bloque, el número, su significado y la instrucción que fijó AH. " +
-               "Salida: int_calls (INTs en código alcanzable desde la entrada) + suspected_data " +
-               "(pares CD/CC en data: sin función resuelta, determinable:false). " +
+               "Salida: int_calls (INTs en código alcanzable desde la entrada, más las INTs en " +
+               "data promovidas por la vía local: vector DOS/BIOS curado con AH determinable en " +
+               "la ventana de 16 bytes previas o vector sin AH) + suspected_data (resto de pares " +
+               "CD/CC en data: sin función resuelta, determinable:false). " +
                "Funciones cubiertas: INT 21h/10h/16h/2Ah/33h (tabla limitada; el resto → «función desconocida»).";
     }
 
@@ -102,7 +123,7 @@ public class ComAnnotateTool implements Tool {
             } else {
                 continue;
             }
-            if (cm.isCode(i)) {
+            if (cm.isCode(i) || localPromotes(all, aligned.get(i), i, vector)) {
                 calls.add(annotation(image, all, aligned.get(i), i, vector));
             } else {
                 suspected.add(suspectedEntry(image, i, vector));
@@ -135,6 +156,49 @@ public class ComAnnotateTool implements Tool {
         e.put("ah_source", null);
         e.put("determinable", false);
         return e;
+    }
+
+    // -------------------------------------------------------------------------
+    // Vía local de promoción (doc 11 Fija 1, D-15)
+    // -------------------------------------------------------------------------
+
+    /**
+     * Promoción local de una INT en data (independiente de {@link CodeMap}):
+     * se promueve si el vector está en {@link #KNOWN_DOS_BIOS_VECTORS} y, además,
+     * o bien el vector no lleva número de función en AH ({@link #NO_AH_VECTORS}),
+     * o bien AH es determinable por dataflow local: {@link AhTracker} sobre el
+     * mismo bloque básico (desde el último terminador) recortado a la ventana de
+     * {@value #LOCAL_WINDOW_BYTES} bytes anteriores a la INT. Una INT no alineada
+     * con vector que lleva AH no se promueve (sin alineación no hay dataflow).
+     */
+    private static boolean localPromotes(List<Instr> all, Integer alignedIdx,
+                                         int off, int vector) {
+        if (!KNOWN_DOS_BIOS_VECTORS.contains(vector)) {
+            return false;
+        }
+        if (NO_AH_VECTORS.contains(vector)) {
+            return true;
+        }
+        if (alignedIdx == null) {
+            return false; // INT no alineada: AH/AX no resoluble localmente
+        }
+        // Ventana: mismo bloque básico (desde el último terminador anterior)...
+        int windowStart = 0;
+        for (int j = alignedIdx - 1; j >= 0; j--) {
+            if (all.get(j) instanceof Instr.Mnemo tm && TERMINATORS.contains(tm.mnemo())) {
+                windowStart = j + 1;
+                break;
+            }
+        }
+        // ...recortada a las instrucciones con offset >= off - LOCAL_WINDOW_BYTES
+        int shortStart = windowStart;
+        while (shortStart < all.size() && all.get(shortStart).offset() < off - LOCAL_WINDOW_BYTES) {
+            shortStart++;
+        }
+        if (shortStart > alignedIdx) {
+            shortStart = alignedIdx; // solo la propia INT: sin definición de AH
+        }
+        return AhTracker.trace(all.subList(shortStart, alignedIdx + 1)).determinable();
     }
 
     // -------------------------------------------------------------------------

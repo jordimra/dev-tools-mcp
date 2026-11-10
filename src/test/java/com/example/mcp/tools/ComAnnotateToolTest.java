@@ -220,4 +220,102 @@ class ComAnnotateToolTest {
         assertEquals(6, ((Number) s.get(0).get("off")).intValue(), "off = offset 6 en el fichero");
         assertEquals(Boolean.FALSE, s.get(0).get("determinable"));
     }
+
+    // ------------------------------------------------------------------
+    // Vía local de promoción (doc 11 Fija 1, D-15)
+    // ------------------------------------------------------------------
+
+    @Test
+    @DisplayName("Fija 1 (a): data tras RET: B4 0E CD 10 → promovida a int_calls (ah 0Eh)")
+    void localPromotionWithAh() {
+        Map<String, Object> out = JsonUtil.parseObject(tool.execute(args("bytes_b64", b64("C3 B4 0E CD 10"))));
+        var c = calls(out);
+        assertEquals(1, c.size(), "la CD 10 en data se promueve por la vía local");
+        assertEquals("10h", c.get(0).get("vector"));
+        assertEquals("0Eh", c.get(0).get("function"));
+        assertEquals(Boolean.TRUE, c.get(0).get("determinable"));
+        assertEquals(0, suspected(out).size(), "la INT promovida no queda en suspected_data");
+    }
+
+    @Test
+    @DisplayName("Fija 1 (b): data B4 0B CD 0B → no promovida (vector no curado) → suspected_data")
+    void localNotPromotedOutsideWhitelist() {
+        // El 00 tras el RET impide la siembra por prólogo (Fija 3c): la región
+        // posterior es data según CodeMap y la INT se evalúa solo por la vía local
+        Map<String, Object> out = JsonUtil.parseObject(tool.execute(args("bytes_b64", b64("C3 00 B4 0B CD 0B"))));
+        assertEquals(0, calls(out).size(), "el 0Bh no está en la lista curada");
+        var s = suspected(out);
+        assertEquals(1, s.size());
+        assertEquals("0Bh", s.get(0).get("vector"));
+    }
+
+    @Test
+    @DisplayName("Fija 1 (c): CD 20 en data sin AH → promovida (vector sin AH), determinable:false")
+    void localPromotionNoAhVector() {
+        Map<String, Object> out = JsonUtil.parseObject(tool.execute(args("bytes_b64", b64("C3 CD 20"))));
+        var c = calls(out);
+        assertEquals(1, c.size(), "el 20h no lleva función en AH → se promueve");
+        assertEquals("20h", c.get(0).get("vector"));
+        assertEquals(Boolean.FALSE, c.get(0).get("determinable"), "sin MOV AH previo");
+        assertEquals(0, suspected(out).size());
+    }
+
+    @Test
+    @DisplayName("Fija 1 (d): CC en data → suspected_data (03h no curado: breakpoint)")
+    void localNotPromotedInt3() {
+        Map<String, Object> out = JsonUtil.parseObject(tool.execute(args("bytes_b64", b64("C3 CC"))));
+        assertEquals(0, calls(out).size());
+        assertEquals(1, suspected(out).size());
+        assertEquals("03h", suspected(out).get(0).get("vector"));
+    }
+
+    @Test
+    @DisplayName("Fija 1 (e): MOV AH a >16 bytes de la INT (mismo bloque) → no promueve")
+    void localWindowLimit() {
+        // C3 · 00 · B4 0E · 18×NOP · CD 10: el MOV AH queda a 20 bytes de la INT
+        // (el 00 tras el RET impide la siembra por prólogo de la Fija 3c)
+        StringBuilder hex = new StringBuilder("C3 00 B4 0E ");
+        for (int i = 0; i < 18; i++) {
+            hex.append("90 ");
+        }
+        hex.append("CD 10");
+        Map<String, Object> out = JsonUtil.parseObject(tool.execute(args("bytes_b64", b64(hex.toString()))));
+        assertEquals(0, calls(out).size(), "AH fuera de la ventana ≤16 bytes → no promueve");
+        assertEquals(1, suspected(out).size());
+        assertEquals("10h", suspected(out).get(0).get("vector"));
+    }
+
+    // ------------------------------------------------------------------
+    // Fija 3c: CodeMap multi-entrada (siembras far y por prólogo)
+    // ------------------------------------------------------------------
+
+    @Test
+    @DisplayName("Fija 3c: INT de la función llamada por EA (destino far) → int_calls (CodeMap siembra far)")
+    void intInFunctionCalledByEa() {
+        // 00: EA 08 00 (JMP far 0108h → off 8)  03: RET
+        // 04..07: data 00 00 00 00
+        // 08: 55 (PUSH BP)  09: 8B EC (MOV BP,SP)  0B: B4 09 (MOV AH,09h)  0D: CD 21 (INT 21h)  0F: C3
+        Map<String, Object> out = JsonUtil.parseObject(tool.execute(args(
+                "bytes_b64", b64("EA 08 00 C3 00 00 00 00 55 8B EC B4 09 CD 21 C3"))));
+        var c = calls(out);
+        assertEquals(1, c.size(), "la INT 21h de la función llamada por EA figura en int_calls");
+        assertEquals("21h", c.get(0).get("vector"));
+        assertEquals("09h", c.get(0).get("function"), "AH=09h resuelto en la función llamada");
+        assertEquals(Boolean.TRUE, c.get(0).get("determinable"));
+        assertEquals(0, suspected(out).size());
+    }
+
+    @Test
+    @DisplayName("Fija 3c: INT de una función situada tras un RET (prólogo PUSH) → int_calls (siembra por prólogo)")
+    void intInFunctionAfterRet() {
+        // 00: C3 (RET)  01: 55 (PUSH BP)  02: 8B EC  04: B4 09  06: CD 21  08: C3
+        Map<String, Object> out = JsonUtil.parseObject(tool.execute(args(
+                "bytes_b64", b64("C3 55 8B EC B4 09 CD 21 C3"))));
+        var c = calls(out);
+        assertEquals(1, c.size(), "la INT 21h de la función tras el RET figura en int_calls");
+        assertEquals("21h", c.get(0).get("vector"));
+        assertEquals("09h", c.get(0).get("function"));
+        assertEquals(Boolean.TRUE, c.get(0).get("determinable"));
+        assertEquals(0, suspected(out).size());
+    }
 }

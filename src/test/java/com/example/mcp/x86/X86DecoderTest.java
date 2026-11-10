@@ -458,14 +458,16 @@ class X86DecoderTest {
     }
 
     @Test
-    @DisplayName("PUSH/POP ES/SS/DS (06/07/17/27): DB en 8086, válidas en 80186/V20")
+    @DisplayName("PUSH/POP de segmento (06/07/0E/16/17/27): válidos en 8086 y 80186/V20 (D-14)")
     void segRegGating() {
-        // En 8086 no existen → DB (byte suelto, sin excepción)
-        expectDb("06", Cpu.CPU_8086);
-        expectDb("07", Cpu.CPU_8086);
-        expectDb("17", Cpu.CPU_8086);
-        expectDb("27", Cpu.CPU_8086);
-        // En 80186 y V20 sí existen
+        // D-14: válidos en 8086 (antes 06/07/17/27 eran DB en 8086)
+        assertEquals("PUSH ES", mnemo("06").mnemo());
+        assertEquals("POP ES", mnemo("07").mnemo());
+        assertEquals("PUSH CS", mnemo("0E").mnemo());
+        assertEquals("PUSH DS", mnemo("16").mnemo());
+        assertEquals("POP SS", mnemo("17").mnemo());
+        assertEquals("POP DS", mnemo("27").mnemo());
+        // En 80186 y V20 igual
         assertEquals("PUSH ES", mnemo186("06").mnemo());
         assertEquals("POP ES", mnemo186("07").mnemo());
         assertEquals("POP SS", mnemo186("17").mnemo());
@@ -546,10 +548,10 @@ class X86DecoderTest {
     }
 
     @Test
-    @DisplayName("PUSH SS/CS: 0E/16 (válidas en 8086)")
-    void pushSsCs() {
-        assertEquals("PUSH SS", mnemo("0E").mnemo());
-        assertEquals("PUSH CS", mnemo("16").mnemo());
+    @DisplayName("PUSH CS/DS: 0E/16 (D-14: el código anterior los mostraba intercambiados)")
+    void pushCsDs() {
+        assertEquals("PUSH CS", mnemo("0E").mnemo());
+        assertEquals("PUSH DS", mnemo("16").mnemo());
     }
 
     @Test
@@ -597,7 +599,10 @@ class X86DecoderTest {
         assertEquals("LOOPE", mnemo("E1 02").mnemo());
         assertEquals("LOOP", mnemo("E2 02").mnemo());
         assertEquals(List.of("0004h"), ops(mnemo("E2 02")));
-        assertEquals("JCXZ", mnemo("E3").mnemo());
+        // D-13: E3 (JCXZ) consume rel8 obligatorio → 2 bytes, destino = 2 + rel
+        assertEquals("JCXZ", mnemo("E3 0D").mnemo());
+        assertEquals(List.of("000Fh"), ops(mnemo("E3 0D")));
+        assertEquals(2, mnemo("E3 0D").size());
         assertEquals(List.of("AL", "21h"), ops(mnemo("E4 21")));
         assertEquals("IN", mnemo("E4 21").mnemo());
         assertEquals(List.of("AX", "21h"), ops(mnemo("E5 21")));
@@ -608,6 +613,36 @@ class X86DecoderTest {
         assertEquals(List.of("21h", "AX"), ops(mnemo("E7 21")));
         assertEquals(List.of("DX", "AL"), ops(mnemo("EE")));
         assertEquals(List.of("DX", "AX"), ops(mnemo("EF")));
+    }
+
+    @Test
+    @DisplayName("D-13: E3 0D C6 05 20 47 → alineado: JCXZ +0D (2 B), MOV [DI],20h@2, INC DI@5")
+    void jcxzKeepsAlignment() {
+        byte[] code = bytes("E3 0D C6 05 20 47");
+        Instr first = X86Decoder.decode(code, 0, Cpu.CPU_8086);
+        assertTrue(first instanceof Instr.Mnemo, "esperado JCXZ, obtenido: " + first);
+        Instr.Mnemo m1 = (Instr.Mnemo) first;
+        assertEquals("JCXZ", m1.mnemo());
+        assertEquals(2, first.size());
+        Instr second = X86Decoder.decode(code, 2, Cpu.CPU_8086);
+        assertTrue(second instanceof Instr.Mnemo m
+                        && m.mnemo().equals("MOV") && List.of("[DI]", "20h").equals(ops(m)),
+                "tras JCXZ se esperaba MOV [DI],20h en el offset 2, obtenido: " + second);
+        assertEquals(3, second.size());
+        Instr third = X86Decoder.decode(code, 5, Cpu.CPU_8086);
+        assertTrue(third instanceof Instr.Mnemo m && m.mnemo().equals("INC"),
+                "tras MOV [DI],20h se esperaba INC DI en el offset 5, obtenido: " + third);
+    }
+
+    @Test
+    @DisplayName("D-13: rel8 firmado negativo: E3 FC en offset 4 → JCXZ 0002h (retroceso)")
+    void jcxzBackwardRel() {
+        byte[] code = bytes("90 90 90 90 E3 FC");
+        Instr in = X86Decoder.decode(code, 4, Cpu.CPU_8086);
+        assertTrue(in instanceof Instr.Mnemo, "esperado JCXZ, obtenido: " + in);
+        Instr.Mnemo m = (Instr.Mnemo) in;
+        assertEquals("JCXZ", m.mnemo());
+        assertEquals(List.of("0002h"), ops(m)); // destino = 4 + 2 - 4 = 2
     }
 
     @Test

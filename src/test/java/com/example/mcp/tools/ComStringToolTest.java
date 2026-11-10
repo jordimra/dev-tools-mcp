@@ -191,6 +191,88 @@ class ComStringToolTest {
         assertEquals("indirecta", refs.get(0).get("kind"));
     }
 
+    // ------------------------------------------------------------------
+    // D-16: referencias indirectas a mitad de corrida (include_mid_run)
+    // ------------------------------------------------------------------
+
+    /** Ejecuta string_scan sobre los bytes, con la bandera include_mid_run a true/false. */
+    private Map<String, Object> scan(byte[] code, boolean includeMidRun) {
+        if (includeMidRun) {
+            return JsonUtil.parseObject(tool.execute(args(
+                    "bytes_b64", b64(code), "include_mid_run", Boolean.TRUE)));
+        }
+        return JsonUtil.parseObject(tool.execute(args("bytes_b64", b64(code))));
+    }
+
+    @Test
+    @DisplayName("D-16 (a): puntero a mitad de corrida (access_offset:3) → solo con include_mid_run:true")
+    void midRunPointerDetected() {
+        // 00: RET · 01: 00 · 02: 08 01 (=0x0108) · 04: 00 · 05..10: "abcdef" (addr 0105h)
+        // 0x0108 ∈ [0105h, 010B) → acceso a 3 bytes del inicio de la corrida
+        byte[] code = bytes("C3 00 08 01 00 61 62 63 64 65 66");
+
+        Map<String, Object> out = scan(code, true);
+        var refs = firstRefs(out);
+        assertEquals(1, refs.size(), "el puntero a mitad de corrida se detecta con include_mid_run:true");
+        assertEquals(2, ((Number) refs.get(0).get("off")).intValue());
+        assertEquals("0102h", refs.get(0).get("addr"));
+        assertEquals("indirecta", refs.get(0).get("kind"));
+        assertEquals(3, ((Number) refs.get(0).get("access_offset")).intValue(), "0108h - 0105h = 3");
+        assertFalse(refs.get(0).containsKey("mnemo"), "indirecta: sin mnemónico");
+
+        // Sin la bandera (defecto false): el puntero no coincide con el inicio → sin refs
+        var refsOff = firstRefs(scan(code, false));
+        assertTrue(refsOff.isEmpty(), "con la bandera en false el puntero a mitad de corrida no se reporta");
+    }
+
+    @Test
+    @DisplayName("D-16 (b): puntero al inicio de la corrida → access_offset:0 (compatible con el comportamiento actual)")
+    void midRunAtStart() {
+        // 02: 05 01 (=0x0105) apunta al inicio de "abcdef"@0105h
+        byte[] code = bytes("C3 00 05 01 00 61 62 63 64 65 66");
+
+        Map<String, Object> out = scan(code, true);
+        var refs = firstRefs(out);
+        assertEquals(1, refs.size());
+        assertEquals(2, ((Number) refs.get(0).get("off")).intValue());
+        assertEquals("indirecta", refs.get(0).get("kind"));
+        assertEquals(0, ((Number) refs.get(0).get("access_offset")).intValue(), "puntero al inicio: access_offset 0");
+
+        // Sin bandera: misma referencia pero sin el campo access_offset
+        var refsOff = firstRefs(scan(code, false));
+        assertEquals(1, refsOff.size());
+        assertEquals(2, ((Number) refsOff.get(0).get("off")).intValue());
+        assertEquals("indirecta", refsOff.get(0).get("kind"));
+        assertFalse(refsOff.get(0).containsKey("access_offset"), "sin bandera: sin campo access_offset");
+    }
+
+    @Test
+    @DisplayName("D-16 (c): include_mid_run:false (o ausente) → salida invariante respecto al comportamiento anterior")
+    void midRunDisabledInvariant() {
+        // Puntero 0x0108 a mitad de corrida: con la bandera en false no aparece ni el campo access_offset
+        byte[] code = bytes("C3 00 08 01 00 61 62 63 64 65 66");
+
+        Map<String, Object> outDefault = JsonUtil.parseObject(tool.execute(args("bytes_b64", b64(code))));
+        Map<String, Object> outFalse = scan(code, false);
+        assertEquals(outDefault.get("strings"), outFalse.get("strings"),
+                "flag ausente y flag false producen la misma salida que el comportamiento actual");
+        var refs = firstRefs(outDefault);
+        assertTrue(refs.isEmpty(), "sin bandera no se reportan punteros a mitad de corrida");
+        for (Map<String, Object> r : refs) {
+            assertFalse(r.containsKey("access_offset"));
+        }
+    }
+
+    @Test
+    @DisplayName("D-16 (d): valor de palabra fuera de cualquier corrida → sin refs aunque include_mid_run:true")
+    void midRunValueOutsideAnyRun() {
+        // 02: 00 02 (=0x0200): no cae en ninguna corrida
+        byte[] code = bytes("C3 00 00 02 00 61 62 63 64 65 66");
+        Map<String, Object> out = scan(code, true);
+        assertEquals(1, strings(out).size(), "la corrida abcdef sí se detecta");
+        assertTrue(firstRefs(out).isEmpty(), "0x0200 no apunta a ninguna corrida");
+    }
+
     @Test
     @DisplayName(">64 KB → IllegalArgumentException (spec seguridad-y-limites «binario mayor de 64 KB»)")
     void over64KB() {
