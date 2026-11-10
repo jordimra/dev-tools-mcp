@@ -128,9 +128,9 @@ class CfgBuilderTest {
     }
 
     @Test
-    @DisplayName("JMP indirecto (FF 17 → JMP [BX], mod=00 rm=111): no resuelto, el bloque termina ahí")
+    @DisplayName("JMP indirecto (FF 27 → JMP [BX], FF /4, mod=00 rm=111): no resuelto, el bloque termina ahí")
     void unresolvedJmp() {
-        CfgResult r = CfgBuilder.build(image(new byte[]{(byte) 0xFF, 0x17, (byte) 0xC3}));
+        CfgResult r = CfgBuilder.build(image(new byte[]{(byte) 0xFF, 0x27, (byte) 0xC3}));
         var b = block(r, 0);
         assertEquals("JMP", b.terminator());
         assertEquals(2, b.end());
@@ -143,9 +143,9 @@ class CfgBuilderTest {
     }
 
     @Test
-    @DisplayName("CALL indirecto (FF 1F → CALL [BX], mod=00 rm=111): no resuelto + se continúa por el retorno")
+    @DisplayName("CALL indirecto (FF 17 → CALL [BX], FF /2, mod=00 rm=111): no resuelto + se continúa por el retorno")
     void unresolvedCall() {
-        CfgResult r = CfgBuilder.build(image(new byte[]{(byte) 0xFF, 0x1F, (byte) 0xC3}));
+        CfgResult r = CfgBuilder.build(image(new byte[]{(byte) 0xFF, 0x17, (byte) 0xC3}));
         assertEquals(2, r.blocks().size());
         assertEquals("CALL", block(r, 0).terminator());
         assertEquals("[BX]", r.unresolved().get(0).operand());

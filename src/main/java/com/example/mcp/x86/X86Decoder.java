@@ -700,7 +700,11 @@ public final class X86Decoder {
                 List.of(m.rm(), new Operand.Imm(imm, imm16 ? 16 : 8)), prefixes);
     }
 
-    /** FE (INC r/m8) y FF (/0 PUSH, /2 JMP, /3 CALL, /4-/7 DEC r/m16). */
+    /**
+     * FE (INC r/m8) y FF sobre r/m16, tabla del silicio 8086 (invariante en la
+     * línea x86): /0 INC · /1 DEC · /2 CALL · /3 CALL FAR · /4 JMP ·
+     * /5 JMP FAR · /6 PUSH · /7 POP (alias de 8F /0).
+     */
     private static Instr feff(byte[] code, int p, int op, Cpu cpu,
                               List<String> prefixes, int start) {
         ModRm m = modrm(code, p, op == 0xFF, cpu);
@@ -709,11 +713,15 @@ public final class X86Decoder {
             return instr(code, start, m.nextPos() - start, "INC", List.of(m.rm()), prefixes);
         }
         return switch (m.reg()) {
-            case 0 -> instr(code, start, m.nextPos() - start, "PUSH", List.of(m.rm()), prefixes);
-            case 2 -> instr(code, start, m.nextPos() - start, "JMP", List.of(m.rm()), prefixes);
-            case 3 -> instr(code, start, m.nextPos() - start, "CALL", List.of(m.rm()), prefixes);
-            case 4, 5, 6, 7 -> instr(code, start, m.nextPos() - start, "DEC", List.of(m.rm()), prefixes);
-            default -> new Instr.Db(start, code[start]);
+            case 0 -> instr(code, start, m.nextPos() - start, "INC", List.of(m.rm()), prefixes);
+            case 1 -> instr(code, start, m.nextPos() - start, "DEC", List.of(m.rm()), prefixes);
+            case 2 -> instr(code, start, m.nextPos() - start, "CALL", List.of(m.rm()), prefixes);
+            case 3 -> instr(code, start, m.nextPos() - start, "CALL FAR", List.of(m.rm()), prefixes);
+            case 4 -> instr(code, start, m.nextPos() - start, "JMP", List.of(m.rm()), prefixes);
+            case 5 -> instr(code, start, m.nextPos() - start, "JMP FAR", List.of(m.rm()), prefixes);
+            case 6 -> instr(code, start, m.nextPos() - start, "PUSH", List.of(m.rm()), prefixes);
+            case 7 -> instr(code, start, m.nextPos() - start, "POP", List.of(m.rm()), prefixes);
+            default -> new Instr.Db(start, code[start]);   // inalcanzable: reg es 0..7
         };
     }
 

@@ -200,7 +200,7 @@ class X86DecoderTest {
     }
 
     @Test
-    @DisplayName("XCHG/TEST/LEA/PUSH/JMP/CALL/DEC/shifts con ModR/M (tabla Intel)")
+    @DisplayName("XCHG/TEST/LEA/INC/DEC/PUSH/POP/CALL/JMP/shifts con ModR/M (tabla Intel)")
     void modRmFamilies() {
         assertEquals("XCHG", mnemo("87 C1").mnemo());
         assertEquals(List.of("CX", "AX"), ops(mnemo("87 C1")));
@@ -212,13 +212,46 @@ class X86DecoderTest {
         // GRP1 (80): mnemónico por campo reg del ModR/M; 46=reg000→ADD, rm110+mod01→[BP]
         assertEquals(List.of("[BP]", "01h"), ops(mnemo("80 46 00 01")));
         assertEquals("ADD", mnemo("80 46 00 01").mnemo()); // 80: GRP1 /0=ADD [BP],1
-        assertEquals("PUSH", mnemo("FF 46 00").mnemo());   // FF /0 [BP]
-        assertEquals("JMP", mnemo("FF 56 00").mnemo());    // FF /2 [BP]
-        assertEquals("CALL", mnemo("FF 1D").mnemo());      // FF /3 [DI]
-        assertEquals("DEC", mnemo("FF 25").mnemo());       // FF /4 [DI]
+        assertEquals("INC", mnemo("FF 46 00").mnemo());    // FF /0 [BP]
+        assertEquals("CALL", mnemo("FF 56 00").mnemo());   // FF /2 [BP]
+        assertEquals("CALL FAR", mnemo("FF 1D").mnemo());  // FF /3 [DI]
+        assertEquals("JMP", mnemo("FF 25").mnemo());       // FF /4 [DI] (cercano, no far)
         assertEquals(List.of("[BX+1h]", "01h"), ops(mnemo("D0 47 01")));
         assertEquals("ROL", mnemo("D0 47 01").mnemo());
         assertEquals(List.of("[BP]", "CL"), ops(mnemo("D3 46 00")));
+    }
+
+    @Test
+    @DisplayName("FF /n (silicio 8086): matriz /0-7 forma registro FF C0..C7 + formas memoria (vectores Fija 4)")
+    void feffSubopcodeMatrix() {
+        String[] mnemos = {"INC", "DEC", "CALL", "CALL FAR", "JMP", "JMP FAR", "PUSH", "POP"};
+        for (int i = 0; i < 8; i++) {
+            String hex = "FF " + String.format("%X", 0xC0 | (i << 3));   // mod=11, reg=i, rm=AX
+            assertEquals(mnemos[i], mnemo(hex).mnemo(), "subopcode /" + i);
+            assertEquals(List.of("AX"), ops(mnemo(hex)), "subopcode /" + i);
+        }
+        // FF D0..D7 varían rm con reg fijo 000 → 8x INC (D0 = /2 CALL AX)
+        assertEquals("CALL", mnemo("FF D0").mnemo());
+        assertEquals(List.of("AX"), ops(mnemo("FF D0")));
+        // formas memoria mod=00 (sin desplazamiento)
+        assertEquals("INC", mnemo("FF 07").mnemo());                    // /0 [BX]
+        assertEquals(List.of("[BX]"), ops(mnemo("FF 07")));
+        assertEquals("DEC", mnemo("FF 0F").mnemo());                    // /1 [BX]
+        assertEquals("CALL FAR", mnemo("FF 1D").mnemo());               // /3 [DI]
+        assertEquals(List.of("[DI]"), ops(mnemo("FF 1D")));
+        assertEquals("JMP FAR", mnemo("FF 2D").mnemo());                // /5 [DI]
+        assertEquals(List.of("[DI]"), ops(mnemo("FF 2D")));
+        assertEquals("POP", mnemo("FF 3F").mnemo());                    // /7 [BX] (alias de 8F /0)
+        assertEquals(List.of("[BX]"), ops(mnemo("FF 3F")));
+        // vectores del juego (Fija 4)
+        assertEquals("PUSH", mnemo("FF 76 02").mnemo());                // /6 [BP]+disp8 (0x34EA)
+        assertEquals(List.of("[BP+2h]"), ops(mnemo("FF 76 02")));
+        assertEquals("JMP", mnemo("FF A4 27 36").mnemo());              // /4 [SI]+disp16 (0x3538, sin prefijo CS aquí)
+        assertEquals(List.of("[SI+3627h]"), ops(mnemo("FF A4 27 36")));
+        assertEquals("INC", mnemo("FF 46 10").mnemo());                 // /0 [BP]+disp8 (0x359E)
+        assertEquals(List.of("[BP+10h]"), ops(mnemo("FF 46 10")));
+        assertEquals("PUSH", mnemo("FF 36 4F 08").mnemo());             // /6 [disp16] absoluto (0x35E8)
+        assertEquals(List.of("[84fh]"), ops(mnemo("FF 36 4F 08")));
     }
 
     @Test

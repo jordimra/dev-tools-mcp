@@ -115,10 +115,10 @@ class ComCfgToolTest {
     }
 
     @Test
-    @DisplayName("JMP BX (FF D3) → entrada en unresolved con offset/mnemónico/operando")
+    @DisplayName("JMP BX (FF E3, FF /4 registro) → entrada en unresolved con offset/mnemónico/operando")
     void unresolvedJmpBx() {
         Map<String, Object> out = JsonUtil.parseObject(tool.execute(args(
-                "bytes_b64", b64(new byte[]{(byte) 0xFF, (byte) 0xD3, (byte) 0xC3}))));
+                "bytes_b64", b64(new byte[]{(byte) 0xFF, (byte) 0xE3, (byte) 0xC3}))));
         List<?> unres = (List<?>) out.get("unresolved");
         assertEquals(1, unres.size());
         var u = (Map<String, Object>) unres.get(0);

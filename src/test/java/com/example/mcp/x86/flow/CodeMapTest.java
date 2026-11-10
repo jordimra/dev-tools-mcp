@@ -116,11 +116,11 @@ class CodeMapTest {
     }
 
     @Test
-    @DisplayName("Fija 3c (f): FF 16 20 01 (JMP [0120h], FF /2 con [disp16]) → la región 0120h (off 32) es código")
+    @DisplayName("Fija 3c (f): FF 26 20 01 (JMP [0120h], FF /4 con [disp16]) → la región 0120h (off 32) es código")
     void farJmpIndirectDisp16Seed() {
         CodeMap cm = CodeMap.compute(image(farFixture(
-                new byte[]{(byte) 0xFF, 0x16, 0x20, 0x01}, 0x21)));
-        assertTrue(cm.isCode(0), "el FF /2 en la entrada es código");
+                new byte[]{(byte) 0xFF, 0x26, 0x20, 0x01}, 0x21)));
+        assertTrue(cm.isCode(0), "el FF /4 en la entrada es código");
         assertTrue(cm.isCode(32), "la INT 21h en el destino far (off 32) es código");
         assertFalse(cm.isCode(4), "los bytes intermedios son data");
     }

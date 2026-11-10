@@ -284,4 +284,87 @@ class ComDisasmToolTest {
         assertEquals("JMP", jmp.get("mnemo"));
         assertEquals(List.of("0129h"), list(jmp, "operands"));
     }
+
+    // ------------------------------------------------------------------
+    // Fija 4 (D-18): tabla FF /n del silicio 8086 — 6 vectores del juego (design D-C)
+    // ------------------------------------------------------------------
+
+    /** Fixture sintético: 0x4000 B a cero con las 6 secuencias Fija 4 en sus offsets exactos. */
+    private static byte[] fija4Bytes() {
+        byte[] buf = new byte[0x4000];
+        putSeq(buf, 0x34CD, new byte[]{(byte) 0xC7, 0x46, 0x02, 0x00, 0x00});           // MOV [BP+2h],0000h
+        putSeq(buf, 0x34E2, new byte[]{(byte) 0x8B, (byte) 0x84, (byte) 0x29, 0x08});   // MOV AX,[SI+829h]
+        putSeq(buf, 0x34EA, new byte[]{(byte) 0xFF, 0x76, 0x02});                       // FF /6 PUSH [BP+2h]
+        putSeq(buf, 0x3538, new byte[]{(byte) 0x2E, (byte) 0xFF, (byte) 0xA4, 0x27, 0x36}); // CS:JMP [SI+3627h]
+        putSeq(buf, 0x359E, new byte[]{(byte) 0xFF, 0x46, 0x10});                       // FF /0 INC [BP+10h]
+        putSeq(buf, 0x35E8, new byte[]{(byte) 0xFF, 0x36, 0x4F, 0x08});                 // FF /6 PUSH [84fh]
+        return buf;
+    }
+
+    private static void putSeq(byte[] buf, int off, byte[] seq) {
+        System.arraycopy(seq, 0, buf, off, seq.length);
+    }
+
+    /** Primera instrucción de `disasm_com` (cpu:8086, origin:0, mode:linear, start=<off>) sobre el fixture Fija 4. */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> f4First(int start) {
+        Map<String, Object> out = JsonUtil.parseObject(tool.execute(args(
+                "bytes_b64", b64(fija4Bytes()), "cpu", "8086", "origin", 0,
+                "mode", "linear", "start", start)));
+        return (Map<String, Object>) ((List<Object>) out.get("instructions")).get(0);
+    }
+
+    @Test
+    @DisplayName("Fija 4 · 0x34CD: C7 46 02 00 00 → MOV [BP+2h],0000h (ya correcto; se fija)")
+    void f4MovBp2h() {
+        Map<String, Object> i = f4First(0x34CD);
+        assertEquals("MOV", i.get("mnemo"));
+        assertEquals(List.of("[BP+2h]", "0000h"), list(i, "operands"));
+        assertEquals(List.of(), i.get("prefixes"));
+    }
+
+    @Test
+    @DisplayName("Fija 4 · 0x34E2: 8B 84 29 08 → MOV AX,[SI+829h] (se fija)")
+    void f4MovAxSi829h() {
+        Map<String, Object> i = f4First(0x34E2);
+        assertEquals("MOV", i.get("mnemo"));
+        assertEquals(List.of("AX", "[SI+829h]"), list(i, "operands"));
+        assertEquals(List.of(), i.get("prefixes"));
+    }
+
+    @Test
+    @DisplayName("Fija 4 · 0x34EA: FF 76 02 → PUSH [BP+2h] (FF /6; antes DEC)")
+    void f4PushBp2h() {
+        Map<String, Object> i = f4First(0x34EA);
+        assertEquals("PUSH", i.get("mnemo"));
+        assertEquals(List.of("[BP+2h]"), list(i, "operands"));
+        assertEquals(List.of(), i.get("prefixes"));
+    }
+
+    @Test
+    @DisplayName("Fija 4 · 0x3538: 2E FF A4 27 36 → JMP [SI+3627h] con CS (FF /4; antes DEC; no CALL)")
+    void f4CsJmpSi3627h() {
+        Map<String, Object> i = f4First(0x3538);
+        assertEquals("JMP", i.get("mnemo"));
+        assertEquals(List.of("[SI+3627h]"), list(i, "operands"));
+        assertEquals(List.of("CS"), i.get("prefixes"));
+    }
+
+    @Test
+    @DisplayName("Fija 4 · 0x359E: FF 46 10 → INC [BP+10h] (FF /0; antes PUSH)")
+    void f4IncBp10h() {
+        Map<String, Object> i = f4First(0x359E);
+        assertEquals("INC", i.get("mnemo"));
+        assertEquals(List.of("[BP+10h]"), list(i, "operands"));
+        assertEquals(List.of(), i.get("prefixes"));
+    }
+
+    @Test
+    @DisplayName("Fija 4 · 0x35E8: FF 36 4F 08 → PUSH [84fh] (FF /6 sobre [disp16]; antes DEC)")
+    void f4Push84fh() {
+        Map<String, Object> i = f4First(0x35E8);
+        assertEquals("PUSH", i.get("mnemo"));
+        assertEquals(List.of("[84fh]"), list(i, "operands"));
+        assertEquals(List.of(), i.get("prefixes"));
+    }
 }
