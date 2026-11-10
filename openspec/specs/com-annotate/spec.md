@@ -21,8 +21,8 @@ La herramienta `annotate_dos_calls` SHALL localizar todas las instrucciones `INT
 - **THEN** las 15 interrupciones figuran como entradas `0Bh`
 
 #### Scenario: INT 3
-- **WHEN** el binario contiene el byte `CC`
-- **THEN** figura una entrada con el vector `03h` (limitación conocida: un `CC` dentro de datos puede reportarse como INT 3; ver propuesta, Fuera de alcance)
+- **WHEN** el binario contiene el byte `CC` en código alcanzable desde la entrada
+- **THEN** figura una entrada con el vector `03h` (un `CC` en data figura en `suspected_data`; ver requisito «Clasificación código/data de las interrupciones»)
 
 ### Requirement: Determinación local de AH/AX
 El número de función SHALL resolverse con la última escritura de AH/AX dentro del mismo bloque básico antes de la `INT` (p. ej. `MOV AH,nn` o `MOV AX,nn` con `nn` conocido); cuando la última escritura sea a AL, exista una instrucción intermedia que escriba AX, o no exista ninguna, el número SHALL marcarse como no determinable (`determinable:false`) sin fallar. (Requirement nuevo — propuesta add-com-analysis-tools.)
@@ -60,3 +60,18 @@ Faltar la entrada (`path` o `bytes_b64`), superarse 64 KB o valores de `cpu` no 
 #### Scenario: entrada ausente
 - **WHEN** no se indica `path` ni `bytes_b64`
 - **THEN** el resultado es `isError:true` indicando la entrada que falta
+
+### Requirement: Clasificación código/data de las interrupciones
+Las interrupciones detectadas (`CD xx`, `CC`) SHALL clasificarse en dos listas: las alcanzables desde el punto de entrada (código) van a `int_calls` con AH/AX resuelto por análisis local del bloque; las no alcanzables (data) van a `suspected_data` con `determinable:false`. (Requirement nuevo — propuesta fix-com-annotate-strings-defects; evidencia: D-11, MOONBUGS.COM 2026-11-10: 43 de 46 «INT» eran bytes de data.)
+
+#### Scenario: INT en código con AH resuelto
+- **WHEN** el binario empieza en la entrada con `MOV AH,09h` seguido de `INT 21h`
+- **THEN** la entrada figura en `int_calls` con `determinable:true`, `ah:09h` y su significado
+
+#### Scenario: INT en data (falso positivo)
+- **WHEN** el binario contiene `RET` en la entrada y, más adelante, un par `CD 0B` en una región no alcanzable desde la entrada
+- **THEN** la entrada del `CD 0B` figura en `suspected_data` con `determinable:false` y no figura en `int_calls`
+
+#### Scenario: varias INTs en secuencia (todas en código)
+- **WHEN** el binario contiene `INT 10h` seguido, sin RET intermedio, de `INT 16h` en código alcanzable desde la entrada
+- **THEN** ambas figuran en `int_calls` con sus vectores `10h` y `16h`
