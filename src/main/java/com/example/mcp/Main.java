@@ -39,7 +39,8 @@ public class Main {
         System.err.println("[MCP] Servidor finalizado.");
     }
 
-    private static List<Tool> tools() {
+    /** Herramientas registradas en producción (la reutilizan los tests de protocolo). */
+    public static List<Tool> tools() {
         return List.of(
             // Herramientas de utilidad (sin dependencias)
             new EchoTool(),

@@ -20,15 +20,15 @@
 
 ## 4. Tests de caracterización del protocolo
 
-- [ ] 4.1 Reescribir `McpServerProtocolTest` (sesiones stdio contra el servidor SDK): handshake con los 3 escenarios de negociación de la spec delta, gate de `ping`/`tools/*` antes de `notifications/initialized` (sin respuesta de éxito) y `ping` tras el handshake → `{}`; verificar con `mvn -o test -Dtest=McpServerProtocolTest`
-- [ ] 4.2 Regresión D-01 y robustez en el mismo test: línea no-JSON → `-32700` con `id:null` y la siguiente petición responde (P-06); `arguments:["x"]` → `-32602` y sesión viva (P-09); `params:[1]` → `-32602` y sesión viva (P-10); herramienta inexistente → `isError:true` "Herramienta no encontrada"; método desconocido → `-32601` con el nombre; verificar que cada escenario de la spec delta tiene su prueba y `mvn -o test -Dtest=McpServerProtocolTest` es verde
-- [ ] 4.3 Prueba de límite de línea >16 MB → `-32700` con `id:null` y sesión continúa (línea sintética, sin datos reales); verificar con `mvn -o test` de la suite de protocolo
+- [x] 4.1 Reescribir `McpServerProtocolTest` (sesiones stdio contra el servidor SDK): handshake con los 3 escenarios de negociación de la spec delta, gate de `ping`/`tools/*` antes de `notifications/initialized` (sin respuesta de éxito) y `ping` tras el handshake → `{}`; verificar con `mvn -o test -Dtest=McpServerProtocolTest`
+- [x] 4.2 Regresión D-01 y robustez en el mismo test: línea no-JSON → `-32700` con `id:null` y la siguiente petición responde (P-06); `arguments:["x"]` → `-32602` y sesión viva (P-09); `params:[1]` → `-32602` y sesión viva (P-10); herramienta inexistente → `isError:true` "Herramienta no encontrada"; método desconocido → `-32601` con el nombre; verificar que cada escenario de la spec delta tiene su prueba y `mvn -o test -Dtest=McpServerProtocolTest` es verde
+- [x] 4.3 Prueba de límite de línea >16 MB → `-32700` con `id:null` y sesión continúa (línea sintética, sin datos reales); verificar con `mvn -o test` de la suite de protocolo
 
 ## 5. Verificación de integración
 
-- [ ] 5.1 Suite completa `mvn -o test` (protocolo + 30 tools) verde sin tocar tests de herramientas; registrar el resultado (pasados/fallados)
-- [ ] 5.2 `mvn -o package` y smoke final con el cliente habitual (handshake + `echo`, `file` sobre scratch, `sqlite`); documentar el tamaño final del fat JAR y confirmar que stdout no contiene logs
-- [ ] 5.3 Cotejar cada scenario de la spec delta (`specs/protocolo-mcp/spec.md`) con su prueba y el comportamiento observado en el smoke, y anotar discrepancias en el resumen del cambio
+- [x] 5.1 Suite completa `mvn -o test` (protocolo + 30 tools) verde sin tocar tests de herramientas; registrar el resultado (pasados/fallados)
+- [x] 5.2 `mvn -o package` y smoke final con el cliente habitual (handshake + `echo`, `file` sobre scratch, `sqlite`); documentar el tamaño final del fat JAR y confirmar que stdout no contiene logs
+- [x] 5.3 Cotejar cada scenario de la spec delta (`specs/protocolo-mcp/spec.md`) con su prueba y el comportamiento observado en el smoke, y anotar discrepancias en el resumen del cambio
 
 ## Workflow follow-up
 

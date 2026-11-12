@@ -32,10 +32,12 @@ import java.util.concurrent.TimeUnit;
  *   - Normaliza la llave {@code jsonrpc} (ausente/vacía/no-string → "2.0") y
  *     valida el tipo de {@code id} (string o entero en rango int): el SDK 2.x
  *     fallaría al deserializar y cerraría la sesión (D-01: sesión viva).
- *   - Retiene el EOF que entrega al SDK hasta que todas las respuestas de las
- *     peticiones reenviadas estén escritas en stdout (hold de EOF, design D4):
- *     al llegar EOF el finally del bucle de lectura del SDK marca
- *     {@code isClosing} y el lambda de escritura del SDK omitiría cualquier
+ *   - Retiene el EOF que entrega al SDK hasta que estén escritas las respuestas
+ *     que el SDK está obligado a emitir (hold de EOF, design D4): `initialize`,
+ *     las peticiones con `id` reenviadas tras `notifications/initialized` y —
+ *     solo si esta notificación llegó— las reenviadas antes (el SDK las retiene
+ *     hasta el exchange). Al llegar EOF el finally del bucle de lectura del SDK
+ *     marca {@code isClosing} y el lambda de escritura omitiría cualquier
  *     respuesta aún pendiente.
  */
 public class StdioProtocolGuard extends InputStream {
@@ -61,8 +63,13 @@ public class StdioProtocolGuard extends InputStream {
     private byte[] pending = new byte[0];
     private boolean eof = false;
 
-    /** Peticiones reenviadas al SDK con {@code id} (una respuesta esperada por cada una). */
-    private int forwardedRequests;
+    /** Respuestas que el SDK está obligado a escribir: `initialize` (siempre) y peticiones
+     *  con `id` reenviadas tras `notifications/initialized`. */
+    private int expectedResponses;
+    /** Peticiones con `id` reenviadas antes de `initialized` (sin `initialize`): el SDK
+     *  solo responde si llega la notificación (gate) → solo se esperan si finalmente se ve. */
+    private int gatedRequests;
+    private boolean initializedSeen;
 
     /** Timeout del hold de EOF en ms (package-private para tests). */
     long drainTimeoutMillis = 5000;
@@ -163,8 +170,9 @@ public class StdioProtocolGuard extends InputStream {
      */
     private void deliverEof() {
         if (onDrained != null && !eof) {
+            int expected = expectedResponses + (initializedSeen ? gatedRequests : 0);
             long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(drainTimeoutMillis);
-            while (out.lineCount() < forwardedRequests && System.nanoTime() < deadline) {
+            while (out.lineCount() < expected && System.nanoTime() < deadline) {
                 try {
                     Thread.sleep(2);
                 } catch (InterruptedException e) {
@@ -172,9 +180,9 @@ public class StdioProtocolGuard extends InputStream {
                     break;
                 }
             }
-            if (out.lineCount() < forwardedRequests) {
+            if (out.lineCount() < expected) {
                 System.err.println("[MCP] EOF: timeout (" + drainTimeoutMillis + " ms) esperando "
-                        + (forwardedRequests - out.lineCount()) + " de " + forwardedRequests + " respuesta(s).");
+                        + (expected - out.lineCount()) + " de " + expected + " respuesta(s).");
             }
         }
         if (!eof && onDrained != null) {
@@ -256,6 +264,11 @@ public class StdioProtocolGuard extends InputStream {
         Object id = m.get("id");
         String method = m.get("method") instanceof String s ? s : null;
 
+        // Marca el fin del gateo del SDK (las peticiones pasan a estar garantizadas).
+        if ("notifications/initialized".equals(method)) {
+            initializedSeen = true;
+        }
+
         // Normalización jsonrpc: el baseline no la requería; el SDK la exige
         // (Assert.hasText). Ausente, nula, vacía o no-string → "2.0".
         Object jsonrpc = m.get("jsonrpc");
@@ -325,10 +338,23 @@ public class StdioProtocolGuard extends InputStream {
         return forwarded(m);
     }
 
-    /** Registra que el mensaje se reenvía al SDK (si espera respuesta) y confirma el reenvío. */
+    /**
+     * Registra el reenvío al SDK y, si la petición espera respuesta, la cuenta
+     * entre las esperadas para el hold de EOF: `initialize` siempre responde;
+     * tras `notifications/initialized` todo responde; antes, solo si la
+     * notificación llega al fin (el SDK retiene las peticiones hasta entonces).
+     */
     private boolean forwarded(Map<String, Object> m) {
-        if (m.get("id") != null) {
-            forwardedRequests++;
+        Object id = m.get("id");
+        if (id != null) {
+            if ("initialize".equals(m.get("method")) || initializedSeen) {
+                expectedResponses++;
+            } else {
+                gatedRequests++;
+            }
+        }
+        if ("notifications/initialized".equals(m.get("method"))) {
+            initializedSeen = true;
         }
         return true;
     }

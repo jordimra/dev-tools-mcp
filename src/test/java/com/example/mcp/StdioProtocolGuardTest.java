@@ -253,13 +253,15 @@ class StdioProtocolGuardTest {
     }
 
     @Test
-    @DisplayName("EOF retenido hasta que el SDK escribe todas las respuestas (hold de EOF, design D4)")
+    @DisplayName("EOF retenido hasta que el SDK escribe la respuesta (hold de EOF, design D4)")
     void eofHoldUntilDrained() throws Exception {
         var outBuf = new ByteArrayOutputStream();
         var drained = new CountDownLatch(1);
+        // `initialize` siempre espera respuesta → cuenta para el hold (sin
+        // initialized, una petición posterior sería gateada y no se esperaría).
         var g = new StdioProtocolGuard(
                 new ByteArrayInputStream(
-                        "{\"id\":1,\"method\":\"ping\"}\n".getBytes(StandardCharsets.UTF_8)),
+                        "{\"id\":1,\"method\":\"initialize\",\"params\":{}}\n".getBytes(StandardCharsets.UTF_8)),
                 outBuf, TOOLS, drained::countDown);
         var sdkOut = g.output();
 
@@ -291,7 +293,7 @@ class StdioProtocolGuardTest {
         var drained = new CountDownLatch(1);
         var g = new StdioProtocolGuard(
                 new ByteArrayInputStream(
-                        "{\"id\":1,\"method\":\"ping\"}\n".getBytes(StandardCharsets.UTF_8)),
+                        "{\"id\":1,\"method\":\"initialize\",\"params\":{}}\n".getBytes(StandardCharsets.UTF_8)),
                 outBuf, TOOLS, drained::countDown);
         g.drainTimeoutMillis = 300;
 
@@ -318,7 +320,8 @@ class StdioProtocolGuardTest {
         var drained = new CountDownLatch(1);
         var g = new StdioProtocolGuard(
                 new ByteArrayInputStream(
-                        ("no es json\n" + "{\"id\":1,\"method\":\"ping\"}\n").getBytes(StandardCharsets.UTF_8)),
+                        ("no es json\n" + "{\"id\":1,\"method\":\"initialize\",\"params\":{}}\n")
+                                .getBytes(StandardCharsets.UTF_8)),
                 outBuf, TOOLS, drained::countDown);
         var sdkOut = g.output();
 
@@ -341,6 +344,42 @@ class StdioProtocolGuardTest {
         sdkOut.flush();
         reader.join(3000);
         assertFalse(reader.isAlive());
+        assertTrue(drained.await(3, TimeUnit.SECONDS));
+    }
+
+    @Test
+    @DisplayName("Peticiones con id antes de initialized no se esperan en el hold (gate del SDK)")
+    void eofHoldIgnoresGatedRequests() throws Exception {
+        var outBuf = new ByteArrayOutputStream();
+        var drained = new CountDownLatch(1);
+        // tools/list (id 2) llega antes de notifications/initialized: el SDK la
+        // retiene sin responder → no debe bloquear el hold (timeout 5 s).
+        var input = "{\"id\":1,\"method\":\"initialize\",\"params\":{}}\n"
+                + "{\"id\":2,\"method\":\"tools/list\"}\n";
+        var g = new StdioProtocolGuard(
+                new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8)),
+                outBuf, TOOLS, drained::countDown);
+        var sdkOut = g.output();
+
+        var reader = new Thread(() -> {
+            try {
+                var buf = new byte[8192];
+                while (g.read(buf, 0, buf.length) != -1) {
+                    // consume bytes forwarded
+                }
+            } catch (IOException e) {
+                throw new RuntimeException(e);
+            }
+        });
+        long t0 = System.nanoTime();
+        reader.start();
+        Thread.sleep(200);
+        sdkOut.write("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n".getBytes(StandardCharsets.UTF_8));
+        sdkOut.flush();
+        reader.join(4000);
+        long ms = (System.nanoTime() - t0) / 1_000_000;
+        assertFalse(reader.isAlive(), "el hold debe liberarse sin esperar la petición gateada");
+        assertTrue(ms < 3000, "no debe esperar el timeout de 5 s: " + ms + " ms");
         assertTrue(drained.await(3, TimeUnit.SECONDS));
     }
 }

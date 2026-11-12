@@ -80,3 +80,33 @@ Hallazgos que corren el diseño original D4 (ver design.md D4 corregido):
   Jackson) → base del conteo de líneas del hold de EOF.
 - `McpAsyncServer` loguea INFO `Client initialize request …` vía SLF4J al
   handshake (sale por stderr con el bridge log4j2; stdout sigue limpio).
+
+## Cotejo spec delta ↔ tests/smoke (tarea 5.3)
+
+| Scenario de la spec delta (`specs/protocolo-mcp/spec.md`) | Prueba | Evidencia |
+| --- | --- | --- |
+| initialize con parámetros vacíos → `2025-11-25` | `McpServerProtocolTest.negociacionParamsVacios` | verde |
+| cliente propone otra versión soportada → misma | `negociacionVersionSoportada` | verde |
+| versión no soportada → `2025-11-25` | `negociacionVersionNoSoportada` | verde |
+| método desconocido → `-32601` con el nombre | `metodoDesconocido` | verde (texto del SDK "Method not found: …") |
+| tools/list antes del handshake → sin respuesta de éxito | `gateAntesDeInitialized` | verde |
+| tools/list tras el handshake → 30 herramientas + inputSchema | `toolsListTrasHandshake` | verde |
+| ping tras el handshake → `{}` | `pingTrasHandshake` (+ gate en `gateAntesDeInitialized`) | verde |
+| petición sin `jsonrpc` → se normaliza y se atiende | `StdioProtocolGuardTest.jsonrpcFalta` + smoke (la línea `initialize` no lleva `jsonrpc`) | verde |
+| `id` ni string ni entero → `-32600` + sesión viva | `idDoble`, `idFueraRangoInt`, `idStringYBooleano` (guard) | verde |
+| línea >16 MB → `-32700` id null + sesión continúa | `McpServerProtocolTest.lineaMayor16MB` | verde |
+
+Discrepancias anotadas (formales, sin cambio de semántica aprobada):
+1. El `capabilities` de la respuesta `initialize` incluye `{"logging":{},"tools":{}}`
+   (el SDK añade `logging`); la línea base emitía solo `{"tools":{}}`. La spec delta
+   exige `capabilities.tools` y `serverInfo`, no la exclusividad de claves.
+2. El texto del `-32601` es el del SDK (`Method not found: <método>`), ya declarado
+   en el requirement "Métodos no soportados" de la delta.
+3. Aparece un log INFO del SDK en stderr al handshake (bridge log4j2); la restricción
+   "logs solo stderr" se cumple y stdout queda exclusivo del protocolo.
+4. `isError:false` en éxito lo emite el builder del SDK (default `Boolean.FALSE`),
+   forma idéntica a la línea base (verificado en bytecode).
+
+Smoke final (5.2): `smoke-full.jsonl` (handshake + echo + file write/read sobre
+scratch + sqlite execute/query) → 6 respuestas `isError:false`, EXIT=0 en ~900 ms,
+stdout sin logs. Fat JAR final: `target/mcp-server.jar` = 48 061 795 bytes (~45,8 MB).
