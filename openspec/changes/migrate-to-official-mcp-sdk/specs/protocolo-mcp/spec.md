@@ -41,6 +41,17 @@ El servidor SHALL procesar `ping`, `tools/list` y `tools/call` únicamente tras 
 - **WHEN** el cliente completa el handshake y envía `{"id":1,"method":"ping"}`
 - **THEN** el resultado es `{}`
 
+### Requirement: Forma del sobre JSON-RPC (compatibilidad SDK)
+El servidor SHALL tratar como válidas las peticiones cuyo campo `jsonrpc` falta, es nulo, vacío o no es un string (se normaliza a `"2.0"` internamente, conservando la laxitud de la línea base), y SHALL responder el error `-32600` con sesión viva a las peticiones cuyo `id` no es un string ni un entero. (Fuente: requirement nuevo declarado en la propuesta migrate-to-official-mcp-sdk; requisito de deserialización del SDK 2.1.0 — sin el pre-filtro el fallo cerraría la sesión, violando D-01.)
+
+#### Scenario: petición sin campo jsonrpc
+- **WHEN** el cliente envía `{"id":1,"method":"ping"}` (sin `jsonrpc`) tras el handshake
+- **THEN** el servidor responde el resultado de `ping` normalmente (el campo se normaliza a `"2.0"`)
+
+#### Scenario: id de tipo no soportado
+- **WHEN** el cliente envía `{"id":3.5,"method":"ping"}` (id ni string ni entero)
+- **THEN** la respuesta es un error JSON-RPC `code:-32600` y la sesión continúa (la siguiente petición se atiende)
+
 ### Requirement: Límite de longitud de línea de entrada
 El servidor SHALL responder el error `-32700` con `id:null` a cualquier línea de entrada que exceda 16 MB de longitud (límite del transporte del SDK) y SHALL seguir procesando el resto de la sesión. (Fuente: requirement nuevo declarado en la propuesta migrate-to-official-mcp-sdk; la línea base, diagnóstico §2.9, no tenía límite de longitud de línea.)
 

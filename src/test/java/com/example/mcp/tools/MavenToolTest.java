@@ -40,7 +40,9 @@ class MavenToolTest {
         // cambio-ocr-tika-parser (design D1): se sustituyó FastOCR por tika-parser-ocr-module + tika-core
         assertTrue(out.contains("tika-parser-ocr-module"), out);
         assertTrue(out.contains("tika-core"), out);
-        assertTrue(out.contains("8 dependencia(s)"), out);
+        // change migrate-to-official-mcp-sdk (tarea 1.2): +3 dependencias SDK
+        // (mcp-core, mcp-json-jackson2, log4j-slf4j2-impl)
+        assertTrue(out.contains("11 dependencia(s)"), out);
         assertTrue(out.contains("2 plugin(s)"), out);
     }
 

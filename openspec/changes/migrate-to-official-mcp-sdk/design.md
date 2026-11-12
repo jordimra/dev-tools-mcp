@@ -40,10 +40,12 @@ Clase nueva (núcleo): `InputStream` envoltorio sobre `System.in` que el transpo
 4. `tools/call` con `params` o `params.arguments` no-objeto → `-32602` con el mensaje del baseline (spec "Parámetros de tipo incorrecto…", D-01) y la sesión continúa.
 5. `tools/call` con `name` no registrada → resultado `isError:true` "Herramienta no encontrada: <name>" (spec "Errores a nivel de herramienta"; el guard conoce los nombres registrados, los recibe del `Main`).
 6. Objeto con `method` e `id` explícitamente `null` → se descarta (el SDK cerraría la sesión; el baseline lo trataba como notificación sin respuesta).
-7. Resto → se **normaliza** con `JsonUtil.toJson` (línea limpia, sin garbage) y se reenvía al transporte.
-8. Línea >16 MB → `-32700` + continúa (nuevo límite declarado; evita el cierre de sesión del SDK).
+7. **Normalización `jsonrpc`** (hallazgo 2.1.0): ausente, nula, vacía o no-string → `"2.0"` (el SDK aserciona `Assert.hasText(jsonrpc)` en `JSONRPCRequest`; un fallo de deserialización cerraría la sesión). El baseline no la requería.
+8. **Validación de `id`** (hallazgo 2.1.0): en peticiones, string o entero en rango int (`JsonUtil` parsea enteros como `Long`; Jackson enlaza como `Integer`). De lo contrario → `-32600` "Invalid Request: 'id' debe ser string o entero" + sesión viva (D-01; el SDK aserciona `id instanceof String || Integer`).
+9. Resto → se **normaliza** con `JsonUtil.toJson` (línea limpia, sin garbage) y se reenvía al transporte.
+10. Línea >16 MB → `-32700` + continúa (nuevo límite declarado; evita el cierre de sesión del SDK).
 
-Los errores del guard se escriben al mismo `PrintStream` que recibe el SDK, con `synchronized` sobre ese objeto y una línea completa por escritura → no se entrelazan líneas (el SDK hace lo mismo al escribir sus respuestas).
+Los errores del guard se escriben al mismo objeto `OutputStream` que recibe el SDK (ver D4: `ResponseLineCounter`), con `synchronized` sobre ese objeto y una línea completa por escritura → no se entrelazan líneas (el SDK hace lo mismo al escribir sus respuestas).
 - **Alternativa SDK puro** (acechar `-32603`/cierre de sesión): descartada — viola requisitos aprobados (D-01/P-06/P-09/P-10) que solo el cambio actual podría modificar.
 - **Alternativa reescribir el transporte**: descartada — duplicaría el framing del SDK; el guard es delgado (~150 líneas) y delega todo lo demás.
 
@@ -53,11 +55,19 @@ Clase nueva (núcleo): por cada `Tool` se construye `McpSchema.Tool` (name, desc
 - `try { tool.execute(req.arguments()) }` → `CallToolResult` con `addTextContent(out)` (`isError:false`); `catch (Exception e)` → `addTextContent(e.getMessage())` + `isError(true)` y log a stderr (spec "Errores a nivel de herramienta"; `arguments` nulo se pasa nulo, como en el baseline).
 - Compatibilidad numérica verificada: los 30 tools leen enteros vía `((Number) v).intValue()` / `instanceof Number` → indifferentes a `Integer`/`Long` del mapper del SDK.
 
-### D4. Arranque y fin de sesión
-`Main`: construye `StdioServerTransportProvider(McpJsonDefaults.getMapper(), new StdioProtocolGuard(System.in, salida, nombresDeTools), System.out)`; `McpServer.sync(transport).serverInfo("dev-tools-mcp","1.0.0").capabilities(new ServerCapabilities(null,null,null,null,null,new ToolCapabilities(null))).validateToolInputs(false).tools(specs).build()`. Tras `build()` (el transporte arranca a leer al instante), `transport.closeGracefully().block()` → al llegar EOF el transporte cierra la sesión y el mono completa → se loguea `[MCP] Servidor finalizado.` a stderr y `main` devuelve (exit 0; spec "Fin de sesión por EOF"). `server.close()` antes de salir.
+### D4. Arranque y fin de sesión (semántica 2.1.0 verificada en bytecode)
+`McpServerFactory.create(stdin, stdout, tools, onDrained)`: construye `StdioProtocolGuard` y `StdioServerTransportProvider(McpJsonDefaults.getMapper(), guard, guard.output())` — el transporte escribe sobre el **mismo** `ResponseLineCounter` que las escrituras directas del guard (mismo monitor, R3). `McpServer.sync(transport).serverInfo("dev-tools-mcp","1.0.0").capabilities(new ServerCapabilities(null,null,null,null,null,new ToolCapabilities(null))).validateToolInputs(false).tools(specs).build()`.
+
+Semántica verificada en bytecode (javap sobre `mcp-core-2.1.0`, ver `nota-sdk-2.1.0.md`):
+- Tras `build()` el transporte arranca a leer **de inmediato** en un hilo no-daemon propio (`Executors.newSingleThreadExecutor()`); ese hilo bloqueado en `read()` mantiene el JVM vivo mientras stdin no llegue a EOF.
+- **`closeGracefully()` es un cierre ACTIVO, no una espera de EOF**: `session.closeGracefully()` → `isClosing=true` + completar sinks. Llamarlo antes del EOF mata la sesión sin leer (el diseño original D4, corregido por hallazgo).
+- El flujo de fin de sesión es **autónomo**: al llegar EOF el finally del bucle de lectura pone `isClosing`, hace `session.close()` y completa `inboundSink`; los flux disponen sus schedulers al terminar → el JVM puede salir.
+- **Carrera detectada (smoke)**: el lambda de escritura outbound **omite la escritura si `isClosing` es true**; el finally del bucle (al EOF) lo puede poner antes de que el hilo outbound escriba la última respuesta → la respuesta final se pierde.
+- **Solución — hold de EOF en el guard**: el guard cuenta las peticiones reenviadas con `id` (`forwardedRequests`) y las líneas escritas por el SDK (`ResponseLineCounter`: un `'\n'` bruto por respuesta; el SDK escribe `json + "\n"` dentro de `synchronized(out)` y Jackson no emite CR/LF sin escapar). Al detectar EOF, el guard **retiene el EOF** hasta `escritas >= reenviadas` (timeout ~5 s con aviso a stderr), invoca `onDrained` y entrega el EOF al SDK.
+- `Main`: latch sobre `onDrained` → `transport.closeGracefully().block()` (limpieza de schedulers) → `server.close()` → log `[MCP] Servidor finalizado.` a stderr y exit 0 (spec "Fin de sesión por EOF"). Verificado: smoke de 4 líneas → 3 respuestas + exit 0 en ~650 ms.
 - `new ToolCapabilities(null)` → serializa `{"tools":{}}` (NON_ABSENT), forma idéntica al baseline P-01.
-- **Alternativa `Thread.currentThread().join()`**: descartada — los schedulers de reactor no-daemon dejarían el JVM vivo tras el EOF.
-- **Alternativa wrapper que notifica EOF**: no necesaria si `closeGracefully()` completa en EOF (a verificar en tarea; fallback documentado en riesgos).
+- **Alternativa `Thread.currentThread().join()`**: descartada — los schedulers no-daemon dejarían el JVM vivo tras el EOF.
+- **Alternativa esperar `outboundSink` completo**: no expuesto por la API pública; el conteo de líneas en el guard es directo y no depende de internals.
 
 ### D5. `validateToolInputs(false)`
 El SDK no valida `arguments` contra el `inputSchema`; cada tool conserva su validación propia (argumento requerido ausente → `isError:true` "Falta el argumento 'x'", baseline P-08 y specs de tools). La alternativa (validación SDK) cambiaría el comportamiento congelado de decenas de escenarios de specs de tools. El artifact `mcp-json-jackson2` carga el validador por defecto en build (`McpJsonDefaults.getSchemaValidator()`), de modo que la dependencia `com.networknt:json-schema-validator` queda presente aunque se desactive.
@@ -79,8 +89,8 @@ Nuevas dependencias RUNTIME (todas justificadas por la migración al SDK oficial
 ## Risks / Trade-offs
 
 - [R1 `tools/*` antes de `notifications/initialized` queda pendiente hasta el `requestTimeout`] → cliente que omita la notificación no obtendrá respuesta; es el flujo estándar MCP (todo cliente compliant envía `initialized`); la spec delta lo declara (requirement "Gateo…").
-- [R2 `closeGracefully()` no completaría al llegar EOF] → la tarea de verificación EOF exige exit 0 real; fallback: wrapper de `InputStream` que notifica EOF a un latch, o `server.close()` + `System.exit(0)`.
-- [R3 carrera de escritura stdout guard/SDK] → sincronización por línea sobre el mismo objeto PrintStream; cada escritura es una línea completa; test de sesión con múltiples errores lo cubre.
+- [R2 salida del JVM en EOF — RESUELTO] → hallazgo: `closeGracefully()` es un cierre activo (no espera) y el flujo de EOF es autónomo; el hold de EOF del guard (D4) evita la carrera `isClosing` que hacía perder la última respuesta. Verificado con smoke real (exit 0, ~650 ms, 3/3 respuestas).
+- [R3 carrera de escritura stdout guard/SDK] → sincronización por línea sobre el mismo objeto `ResponseLineCounter` (el guard y el SDK comparten monitor); cada escritura es una línea completa; los tests del guard (incluidos los del hold) lo cubren.
 - [R4 deriva de API del SDK 2.x] → versión fijada en 2.1.0; la primera tarea de implementación compila contra el SDK y detecta cualquier desajuste de firmas antes de escribir lógica.
 - [R5 crecimiento del fat JAR y conflictos `module-info` en la assembly] → se documenta el tamaño final en la verificación; los warnings de `module-info` son inofensivos.
 - [R6 el guard bufferiza líneas enteras en memoria] → igual que el baseline (`BufferedReader.readLine`); el límite de 16 MB acota el caso extremo.
