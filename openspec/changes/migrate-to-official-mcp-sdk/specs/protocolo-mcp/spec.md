@@ -3,11 +3,11 @@
 ## MODIFIED Requirements
 
 ### Requirement: Handshake de inicialización
-El servidor SHALL responder a `initialize` con `protocolVersion` igual a la versión propuesta por el cliente si figura entre las soportadas (`2024-11-05`, `2025-03-26`, `2025-06-18`, `2025-11-25`), y en caso contrario con la máxima soportada (`2025-11-25`), junto con `capabilities.tools` y `serverInfo` (`dev-tools-mcp` / `1.0.0`). (Fuente: línea base, diagnóstico §2.1 P-01; comportamiento nuevo declarado en la propuesta migrate-to-official-mcp-sdk: negociación conforme a la spec MCP en el SDK oficial 2.1.0. Los clientes que proponen `2025-06-18` reciben la misma respuesta que en la línea base.)
+El servidor SHALL responder a `initialize` con `protocolVersion` igual a la versión propuesta por el cliente si figura entre las soportadas (`2024-11-05`, `2025-03-26`, `2025-06-18`, `2025-11-25`), y en caso contrario con la máxima soportada (`2025-11-25`), junto con `capabilities.tools` y `serverInfo` (`dev-tools-mcp` / `2.0.0`). (Fuente: línea base, diagnóstico §2.1 P-01; comportamiento nuevo declarado en la propuesta migrate-to-official-mcp-sdk: negociación conforme a la spec MCP en el SDK oficial 2.1.0. Los clientes que proponen `2025-06-18` reciben la misma respuesta que en la línea base, salvo la versión del servidor, elevada a `2.0.0` por el cambio mayor que supone la migración al SDK oficial.)
 
 #### Scenario: initialize con parámetros vacíos
 - **WHEN** el cliente envía `{"id":1,"method":"initialize","params":{}}`
-- **THEN** la respuesta es un resultado JSON-RPC 2.0 con `protocolVersion:"2025-11-25"`, `capabilities.tools` y `serverInfo:{name:"dev-tools-mcp",version:"1.0.0"}`
+- **THEN** la respuesta es un resultado JSON-RPC 2.0 con `protocolVersion:"2025-11-25"`, `capabilities.tools` y `serverInfo:{name:"dev-tools-mcp",version:"2.0.0"}`
 
 #### Scenario: cliente propone otra versión de protocolo
 - **WHEN** el cliente envía `initialize` con `params.protocolVersion` soportada (p. ej. `"2025-06-18"`)

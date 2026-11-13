@@ -141,7 +141,7 @@ class McpServerProtocolTest {
         var result = (Map<String, Object>) resp.get("result");
         assertEquals("2025-06-18", result.get("protocolVersion"), result.toString());
         assertEquals("dev-tools-mcp", ((Map<String, Object>) result.get("serverInfo")).get("name"));
-        assertEquals("1.0.0", ((Map<String, Object>) result.get("serverInfo")).get("version"));
+        assertEquals("2.0.0", ((Map<String, Object>) result.get("serverInfo")).get("version"));
     }
 
     @Test

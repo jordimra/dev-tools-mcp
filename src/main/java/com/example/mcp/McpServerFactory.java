@@ -70,7 +70,7 @@ public final class McpServerFactory {
         var specs = tools.stream().map(adapter::adapt)
                 .toArray(McpServerFeatures.SyncToolSpecification[]::new);
         var server = McpServer.sync(transport)
-                .serverInfo("dev-tools-mcp", "1.0.0")
+                .serverInfo("dev-tools-mcp", "2.0.0")
                 .capabilities(new McpSchema.ServerCapabilities(null, null, null, null, null,
                         new McpSchema.ServerCapabilities.ToolCapabilities(null)))
                 .validateToolInputs(false)

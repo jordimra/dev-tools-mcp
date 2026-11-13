@@ -56,7 +56,7 @@ Clase nueva (núcleo): por cada `Tool` se construye `McpSchema.Tool` (name, desc
 - Compatibilidad numérica verificada: los 30 tools leen enteros vía `((Number) v).intValue()` / `instanceof Number` → indifferentes a `Integer`/`Long` del mapper del SDK.
 
 ### D4. Arranque y fin de sesión (semántica 2.1.0 verificada en bytecode)
-`McpServerFactory.create(stdin, stdout, tools, onDrained)`: construye `StdioProtocolGuard` y `StdioServerTransportProvider(McpJsonDefaults.getMapper(), guard, guard.output())` — el transporte escribe sobre el **mismo** `ResponseLineCounter` que las escrituras directas del guard (mismo monitor, R3). `McpServer.sync(transport).serverInfo("dev-tools-mcp","1.0.0").capabilities(new ServerCapabilities(null,null,null,null,null,new ToolCapabilities(null))).validateToolInputs(false).tools(specs).build()`.
+`McpServerFactory.create(stdin, stdout, tools, onDrained)`: construye `StdioProtocolGuard` y `StdioServerTransportProvider(McpJsonDefaults.getMapper(), guard, guard.output())` — el transporte escribe sobre el **mismo** `ResponseLineCounter` que las escrituras directas del guard (mismo monitor, R3). `McpServer.sync(transport).serverInfo("dev-tools-mcp","2.0.0").capabilities(new ServerCapabilities(null,null,null,null,null,new ToolCapabilities(null))).validateToolInputs(false).tools(specs).build()`.
 
 Semántica verificada en bytecode (javap sobre `mcp-core-2.1.0`, ver `nota-sdk-2.1.0.md`):
 - Tras `build()` el transporte arranca a leer **de inmediato** en un hilo no-daemon propio (`Executors.newSingleThreadExecutor()`); ese hilo bloqueado en `read()` mantiene el JVM vivo mientras stdin no llegue a EOF.
