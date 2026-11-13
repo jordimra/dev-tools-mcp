@@ -125,6 +125,23 @@ class W3cClientTest {
     }
 
     @Test
+    @DisplayName("modo estricto: simula la exigencia W3C de return explícito")
+    void strictScriptReturn() throws Exception {
+        driver.setStrictScriptReturn(true);
+        JsonNode sinReturn = client.executeScript(session, "1+1", null);
+        assertTrue(sinReturn.isNull(), "sin return explícito el driver no devuelve valor");
+        assertEquals("1+1", driver.lastScript(), "lastScript expone el script enviado");
+
+        assertEquals(42,
+            client.executeScript(session, "return num", java.util.List.of(1, "a")).asInt());
+        assertEquals("return num", driver.lastScript());
+
+        // Modo por defecto: el comportamiento actual no cambia
+        driver.setStrictScriptReturn(false);
+        assertEquals("resultado", client.executeScript(session, "1+1", null).asText());
+    }
+
+    @Test
     @DisplayName("stale element: error con código stale (sesión sigue viva)")
     void staleElement() throws Exception {
         var els = client.findElements(session, "css selector", "stale");

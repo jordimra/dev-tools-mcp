@@ -35,6 +35,10 @@ import java.util.concurrent.Executors;
  *    {@code stale element reference} al operar sobre ellos
  *  - selector {@code bigtext} → un elemento cuyo texto supera 10 000 chars
  *  - {@code killSession(id)} → la sesión deja de existir (404 invalid session)
+ *  - {@code strictScriptReturn=true} → /execute/sync solo devuelve valor si
+ *    el script recibido contiene "return" (simula la exigencia W3C; se aplica
+ *    al script completo, envoltorio incluido; las reglas de contenido —"throw",
+ *    "num"— se aplican al código del usuario extraído del envoltorio)
  */
 public final class FakeWebDriver implements AutoCloseable {
 
@@ -56,6 +60,12 @@ public final class FakeWebDriver implements AutoCloseable {
 
     /** Capacidades (alwaysMatch) de la última creación de sesión. */
     private volatile com.fasterxml.jackson.databind.JsonNode lastCaps;
+
+    /** Último script recibido en POST /execute/sync (para asserts). */
+    private volatile String lastScript;
+
+    /** Simula la exigencia W3C de return explícito en /execute/sync. */
+    private volatile boolean strictScriptReturn = false;
 
     // Flags de comportamiento
     private volatile boolean ready = true;
@@ -127,6 +137,19 @@ public final class FakeWebDriver implements AutoCloseable {
     /** Capacidades (alwaysMatch) enviadas en la última POST /session. */
     public com.fasterxml.jackson.databind.JsonNode lastCapabilities() {
         return lastCaps;
+    }
+
+    /** Último script recibido en POST /execute/sync (null si no hubo ninguno). */
+    public String lastScript() {
+        return lastScript;
+    }
+
+    /** Simula la exigencia W3C de return explícito: en modo estricto,
+     *  /execute/sync solo devuelve valor si el script recibido contiene
+     *  "return"; si no, el valor es null. Defecto: false (cualquier script
+     *  tiene valor). */
+    public void setStrictScriptReturn(boolean strict) {
+        this.strictScriptReturn = strict;
     }
 
     // ------------------------------------------------------------------
@@ -224,11 +247,20 @@ public final class FakeWebDriver implements AutoCloseable {
                 }
                 case "POST /execute/sync" -> {
                     String script = reqBody.path("script").asText("");
-                    if (script.contains("throw")) {
+                    lastScript = script;
+                    // BrowserTool envuelve el código (eval + fallback IIFE): el fake
+                    // aplica sus reglas al código del usuario extraído del envoltorio
+                    // (o al script tal cual si no viene envuelto).
+                    String code = userCodeOf(script);
+                    if (code.contains("throw")) {
                         send(ex, 500, error("javascript error", "Uncaught Error: boom"));
                         return;
                     }
-                    if (script.contains("num")) {
+                    if (strictScriptReturn && !script.contains("return")) {
+                        send(ex, 200, wrap(NullNode.getInstance()));
+                        return;
+                    }
+                    if (code.contains("num")) {
                         send(ex, 200, wrap(IntNode.valueOf(42)));
                         return;
                     }
@@ -239,6 +271,39 @@ public final class FakeWebDriver implements AutoCloseable {
         } else {
             send(ex, 404, error("unknown command", method + " " + path));
         }
+    }
+
+    /**
+     * Código del usuario dentro del envoltorio de {@code BrowserTool.script}
+     * (el literal JSON de {@code eval("...")}); si el script no viene envuelto,
+     * se devuelve tal cual.
+     */
+    private static String userCodeOf(String script) {
+        int i = script.indexOf("return eval(");
+        if (i < 0) return script;
+        int start = script.indexOf('"', i);
+        if (start < 0) return script;
+        StringBuilder sb = new StringBuilder();
+        for (int j = start + 1; j < script.length(); j++) {
+            char c = script.charAt(j);
+            if (c == '\\' && j + 1 < script.length()) {
+                char n = script.charAt(++j);
+                switch (n) {
+                    case '"'  -> sb.append('"');
+                    case '\\' -> sb.append('\\');
+                    case 'n'  -> sb.append('\n');
+                    case 't'  -> sb.append('\t');
+                    case 'r'  -> sb.append('\r');
+                    case 'u'  -> { sb.append((char) Integer.parseInt(script, j + 1, j + 5, 16)); j += 4; }
+                    default   -> sb.append(n);
+                }
+            } else if (c == '"') {
+                break;
+            } else {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
     }
 
     /** Operaciones sobre /session/{id}/element/{el}/... (click, clear, value, text, tag, attribute). */

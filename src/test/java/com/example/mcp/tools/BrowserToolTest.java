@@ -426,6 +426,39 @@ class BrowserToolTest {
     }
 
     @Test
+    @DisplayName("script: expresión suelta sin return → devol-ve su valor (regresión: era (sin valor))")
+    void scriptBareExpressionReturnsValue() {
+        tool.execute(args("action", "start", "browser", "chrome"));
+        current().setStrictScriptReturn(true);
+        String out = tool.execute(args("action", "script", "browser", "chrome",
+            "code", "navigator.userAgent"));
+        assertEquals("resultado", out, "la expresión suelta debe devolver su valor");
+    }
+
+    @Test
+    @DisplayName("script: return explícito → valor del return")
+    void scriptExplicitReturn() {
+        tool.execute(args("action", "start", "browser", "chrome"));
+        current().setStrictScriptReturn(true);
+        assertEquals("42", tool.execute(args("action", "script", "browser", "chrome",
+            "code", "return num", "args", List.of(1, "a"))));
+    }
+
+    @Test
+    @DisplayName("script: envoltorio preserva arguments vía .apply en el script enviado")
+    void scriptWrapperPreservesArguments() {
+        tool.execute(args("action", "start", "browser", "chrome"));
+        current().setStrictScriptReturn(true);
+        String out = tool.execute(args("action", "script", "browser", "chrome",
+            "code", "arguments[0]", "args", List.of(7)));
+        assertEquals("resultado", out);
+        String sent = current().lastScript();
+        assertTrue(sent.startsWith("return (function(){ try { return eval(\"arguments[0]\");"), sent);
+        assertTrue(sent.contains("(function(){arguments[0]}).apply(null, arguments)"),
+            "el fallback debe reenviar los args W3C con .apply: " + sent);
+    }
+
+    @Test
     @DisplayName("screenshot: path explícita → PNG guardado, respuesta con ruta y bytes")
     void screenshotExplicitPath(@TempDir Path tmp) throws IOException {
         tool.execute(args("action", "start", "browser", "chrome"));

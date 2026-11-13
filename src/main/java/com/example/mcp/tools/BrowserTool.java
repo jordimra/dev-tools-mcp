@@ -123,7 +123,8 @@ public class BrowserTool implements Tool {
         props.put("path",    Map.of("type", "string",
             "description", "Fichero destino del PNG (screenshot; defecto: nombre temporal junto al servidor)"));
         props.put("code",    Map.of("type", "string",
-            "description", "Código JavaScript a ejecutar (script)"));
+            "description", "Código JavaScript a ejecutar (script); basta una " +
+                "expresión final o un return explícito"));
         props.put("args",    Map.of("type", "array",
             "description", "Argumentos primitivos para el script (script)"));
         return Map.of("type", "object", "properties", props,
@@ -417,14 +418,34 @@ public class BrowserTool implements Tool {
         return withSession(browser, s -> truncateOutput(s.client().getSource(s.id())));
     }
 
-    /** script: JavaScript síncrono con `args` primitivos opcionales; resultado como texto. */
+    /** script: JavaScript síncrono con `args` primitivos opcionales; resultado como texto.
+     *  El código se envuelve para que una expresión suelta devuelva su valor: W3C
+     *  compila el script como cuerpo de función y exige return explícito (design D2).
+     *  `eval` devuelve el valor de completado de la última sentencia (las expresiones
+     *  sueltas incluidas) con acceso a los args W3C vía `arguments`; si el código usa
+     *  `return` a nivel superior (ilegal en eval), se reenvuelve como cuerpo de función
+     *  y los args se reenvían con `.apply(null, arguments)` (design D2). */
     private String script(Map<String, Object> args) {
         String browser = req(args, "browser");
         String code = req(args, "code");
         List<Object> jsArgs = scriptArgs(args);
+        String wrapped = "return (function(){ try { return eval(" + stringLiteral(code)
+            + "); } catch (e) { if (e instanceof SyntaxError && /return/.test(e.message)) "
+            + "return (function(){" + code + "}).apply(null, arguments); throw e; } })()";
         return withSession(browser, s ->
-            truncateOutput(renderResult(s.client().executeScript(s.id(), code, jsArgs))));
+            truncateOutput(renderResult(s.client().executeScript(s.id(), wrapped, jsArgs))));
     }
+
+    /** El código JS como literal de string (comillas y escapes seguros para eval). */
+    private static String stringLiteral(String code) {
+        try {
+            return LITERAL_MAPPER.writeValueAsString(code);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException("No se pudo codificar el código JS", e);
+        }
+    }
+
+    private static final ObjectMapper LITERAL_MAPPER = new ObjectMapper();
 
     /** screenshot: guarda el PNG en `path` (o nombre por defecto) y devuelve ruta + bytes. */
     private String screenshot(Map<String, Object> args) {
