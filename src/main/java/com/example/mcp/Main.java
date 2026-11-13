@@ -29,11 +29,14 @@ public class Main {
         // closeGracefully() es un cierre ACTIVO, no una espera: solo se llama
         // tras ese punto, para limpiar los schedulers y salir del JVM (R2).
         var drained = new java.util.concurrent.CountDownLatch(1);
-        var bundle = McpServerFactory.create(System.in, System.out, tools(), drained::countDown);
+        var browserTool = new BrowserTool();
+        var bundle = McpServerFactory.create(System.in, System.out, tools(browserTool),
+            drained::countDown);
         try {
             drained.await();
             bundle.transport().closeGracefully().block();
         } finally {
+            browserTool.shutdown(); // cierra sesiones y drivers del navegador (design D5)
             bundle.server().close();
         }
         System.err.println("[MCP] Servidor finalizado.");
@@ -41,6 +44,12 @@ public class Main {
 
     /** Herramientas registradas en producción (la reutilizan los tests de protocolo). */
     public static List<Tool> tools() {
+        return tools(new BrowserTool());
+    }
+
+    /** Lista de herramientas con la instancia de {@link BrowserTool} dada
+     *  (permite a {@code main} cerrarla en el {@code finally}). */
+    static List<Tool> tools(BrowserTool browser) {
         return List.of(
             // Herramientas de utilidad (sin dependencias)
             new EchoTool(),
@@ -67,6 +76,9 @@ public class Main {
                                   // list_dir, tree, file_info, create_dir,
                                   // search_content, find_files, replace_in_file
             new ShellTool(),      // cmd, powershell, run  (con timeout y captura stderr)
+            browser,              // chrome/edge/firefox vía WebDriver W3C: start/close/status,
+                                  // open, back, forward, refresh, url, title, source,
+                                  // find, click, fill, text, attribute, screenshot, script
             new MarkdownTool(),   // to_html, to_text, extract_toc, extract_links, summary
             new SqliteTool(),     // query, execute, list_tables, describe_table, list_databases
 
