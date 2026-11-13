@@ -57,6 +57,7 @@ Thumbs.db
 *.prefactpro.json
 
 # Agentes
+.agents/
 .claude/
 .cline/
 .codex/
