@@ -60,6 +60,7 @@ public class Main {
             new CsvTool(),       // read, filter, write
             new JsonTool(),      // parse, format, jsonpath, validate
             new XmlTool(),       // parse, format, xpath, validate (XSD)
+            new YamlTool(),      // parse, format, query, validate (snakeyaml 2.3)
             new PropertiesTool(), // .properties, .ini, .env: read, set, delete
             new DiffTool(),       // compare, patch, apply (LCS, exacto)
             new TemplateTool(),   // Mustache (subconjunto): render

@@ -42,7 +42,9 @@ class MavenToolTest {
         assertTrue(out.contains("tika-core"), out);
         // change migrate-to-official-mcp-sdk (tarea 1.2): +3 dependencias SDK
         // (mcp-core, mcp-json-jackson2, log4j-slf4j2-impl)
-        assertTrue(out.contains("11 dependencia(s)"), out);
+        // change add-yaml-tool (tarea 1.1): +snakeyaml 2.3 (YamlTool; design D1)
+        assertTrue(out.contains("12 dependencia(s)"), out);
+        assertTrue(out.contains("snakeyaml"), out);
         assertTrue(out.contains("2 plugin(s)"), out);
     }
 

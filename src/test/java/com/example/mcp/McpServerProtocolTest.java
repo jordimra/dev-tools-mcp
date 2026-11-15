@@ -178,19 +178,21 @@ class McpServerProtocolTest {
     // -------------------------------------------------------------------------
 
     @Test
-    @DisplayName("tools/list tras el handshake completo → 32 herramientas con inputSchema")
+    @DisplayName("tools/list tras el handshake completo → 33 herramientas con inputSchema")
     void toolsListTrasHandshake() throws Exception {
         var lines = fullSession(TOOLS_LIST_1);
         var resp = byId(lines, 1);
         assertNotNull(resp, lines.toString());
         var result = (Map<String, Object>) resp.get("result");
         var tools = (List<Map<String, Object>>) result.get("tools");
-        // change add-http-tool (delta protocolo-mcp): 32 herramientas.
-        assertEquals(32, tools.size(), "deben ser las 32 herramientas: " + tools.size());
+        // change add-yaml-tool (delta protocolo-mcp, design D5): 33 herramientas
+        // (31 línea base + http de add-http-tool + yaml).
+        assertEquals(33, tools.size(), "deben ser las 33 herramientas: " + tools.size());
         var nombres = tools.stream().map(t -> (String) t.get("name")).toList();
         assertTrue(nombres.contains("echo"), nombres.toString());
         assertTrue(nombres.contains("browser"), nombres.toString());
         assertTrue(nombres.contains("http"), nombres.toString());
+        assertTrue(nombres.contains("yaml"), nombres.toString());
         assertTrue(tools.stream().allMatch(t -> t.get("inputSchema") instanceof Map), "falta inputSchema");
     }
 

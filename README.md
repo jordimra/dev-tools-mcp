@@ -1,7 +1,7 @@
 # mcp-server (dev-tools-mcp)
 
 Servidor **MCP (Model Context Protocol) tools-only** sobre **stdio** escrito en
-**Java 21**. Expone 31 herramientas al cliente MCP (un LLM) mediante JSON-RPC
+**Java 21**. Expone 33 herramientas al cliente MCP (un LLM) mediante JSON-RPC
 2.0 línea a línea. Artefacto: fat JAR `target/mcp-server.jar` (Maven, build
 offline contra repositorio local).
 
@@ -40,7 +40,7 @@ Get-Content req.jsonl -Encoding UTF8 | java -jar target\mcp-server.jar
 }
 ```
 
-## Herramientas (31)
+## Herramientas (33)
 
 | Herramienta | Acciones |
 |-------------|----------|
@@ -52,6 +52,7 @@ Get-Content req.jsonl -Encoding UTF8 | java -jar target\mcp-server.jar
 | `csv` | `read`, `filter`, `write` |
 | `json` | `parse`, `format`, `jsonpath`, `validate` |
 | `xml` | `parse`, `format`, `xpath`, `validate` (XSD) |
+| `yaml` | `parse` (JSON canónico), `format`, `query` (ruta `a.b.0.c`), `validate` (snakeyaml 2.3) |
 | `properties` | `.properties`/`.ini`/`.env`: `read`, `set`, `delete` |
 | `diff` | `compare`, `patch`, `apply` (LCS) |
 | `template` | `render` (Mustache, subconjunto) |
@@ -65,6 +66,7 @@ Get-Content req.jsonl -Encoding UTF8 | java -jar target\mcp-server.jar
 | `file` | `read`, `write`, `append`, `delete`, `move`, `copy`, `list_dir`, `tree`, `file_info`, `create_dir`, `search_content`, `find_files`, `replace_in_file` |
 | `shell` | `cmd`, `powershell`, `run` (con timeout y captura de stderr) |
 | `browser` | Chrome/Edge/Firefox vía WebDriver W3C: `start`, `close`, `status`, `open`, `back`, `forward`, `refresh`, `url`, `title`, `source`, `find`, `click`, `fill`, `text`, `attribute`, `screenshot`, `script`, `wait_for` |
+| `http` | `request`, `download` (HTTP no interactivo; JDK `java.net.http`) |
 | `markdown` | `to_html`, `to_text`, `extract_toc`, `extract_links`, `summary` |
 | `sqlite` | `query`, `execute`, `list_tables`, `describe_table`, `list_databases` |
 | `pdf` | `extract_text`, `extract_page`, `info`, `list_pages`, `search`, `compare`, `create` (PDF nativo, `output_path`/`title`/`sections`), `convert` (Office a PDF, LibreOffice headless; `path`/`output`/`timeout_ms`), `available` |
@@ -97,7 +99,10 @@ Main → McpServerFactory → StdioProtocolGuard (pre-filtro de línea base)
 
 - **stdout es exclusivo del protocolo MCP**; logs y errores **solo a stderr**.
 - **Build offline obligatorio**: no añadir dependencias de runtime sin
-  justificación en el design de un cambio OpenSpec.
+  justificación en el design de un cambio OpenSpec. Las dependencias actuales
+  (SDK MCP, POI, PDFBox, Tika OCR, `snakeyaml` 2.3 para `YamlTool`, SQLite
+  JDBC, log4j) están todas en el repositorio Maven local; la justificación de
+  cada una figura en el comentario del `pom.xml`.
 - **Alcance local de desarrollo (DEC-4)**: `shell`, `file`, `sqlite`,
   `browser`, etc. operan sin sandbox ni allow-lists, con los permisos del
   usuario del servidor (riesgo documentado en `openspec/specs/seguridad-y-limites`).

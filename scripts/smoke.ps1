@@ -1,10 +1,11 @@
 # smoke.ps1 - Verificacion de humo del servidor MCP (add-request-logging-smoke, D2).
 #
 # Ejecuta el fat JAR con una sesion minima (initialize, notifications/initialized,
-# tools/list, tools/call echo, ping) y comprueba las salidas esperadas:
-# exit code 0, respuestas JSON-RPC correctas (32 herramientas con http,
-# browser.wait_for y git add/commit en inputSchema, echo, ping), cierre
-# limpio en stderr y la linea de log por peticion (D1).
+# tools/list, tools/call echo + yaml parse/query/validate, ping) y comprueba las
+# salidas esperadas: exit code 0, respuestas JSON-RPC correctas (33 herramientas
+# con http, browser.wait_for, git add/commit y yaml en inputSchema, echo,
+# yaml parse/query/validate sobre un fixture sintetico, ping), cierre limpio
+# en stderr y la linea de log por peticion (D1).
 #
 # Sin red, sin dependencias, idempotente. PowerShell 5.1+ (Windows).
 #
@@ -38,14 +39,17 @@ if (-not (Test-Path $Jar)) {
 }
 Add-Check "JAR existe (target/mcp-server.jar)" $true
 
-# (2) Sesion minima en un req.jsonl temporal (UTF-8, 5 lineas)
+# (2) Sesion minima en un req.jsonl temporal (UTF-8, 8 lineas)
 $reqFile = Join-Path $env:TEMP "mcp-smoke-req.jsonl"
 $req = @(
     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"smoke","version":"1.0.0"}}}',
     '{"jsonrpc":"2.0","method":"notifications/initialized"}',
     '{"jsonrpc":"2.0","id":2,"method":"tools/list"}',
     '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"echo","arguments":{"message":"smoke-ok"}}}',
-    '{"jsonrpc":"2.0","id":4,"method":"ping"}'
+    '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"yaml","arguments":{"action":"parse","yaml":"servicio: mcp-smoke\nversion: 3\ndeps:\n  - java\n  - yaml"}}}',
+    '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"yaml","arguments":{"action":"query","yaml":"deps:\n  - java\n  - yaml","route":"deps.1"}}}',
+    '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"yaml","arguments":{"action":"validate","yaml":"servicio: mcp-smoke"}}}',
+    '{"jsonrpc":"2.0","id":7,"method":"ping"}'
 )
 # UTF-8 sin BOM: un BOM (Set-Content -Encoding UTF8 de PS 5.1) invalidaria la
 # primera linea JSON-RPC (parse error -32700).
@@ -88,6 +92,7 @@ $toolNames = @()
 $httpEntry = $null
 $browserEntry = $null
 $gitEntry = $null
+$yamlEntry = $null
 foreach ($l in $stdoutLines) {
     try { $j = $l | ConvertFrom-Json } catch { continue }
     if ($j.result -and ($j.result.tools -is [Array])) {
@@ -96,11 +101,12 @@ foreach ($l in $stdoutLines) {
         $httpEntry = @($j.result.tools) | Where-Object { $_.name -eq "http" } | Select-Object -First 1
         $browserEntry = @($j.result.tools) | Where-Object { $_.name -eq "browser" } | Select-Object -First 1
         $gitEntry = @($j.result.tools) | Where-Object { $_.name -eq "git" } | Select-Object -First 1
+        $yamlEntry = @($j.result.tools) | Where-Object { $_.name -eq "yaml" } | Select-Object -First 1
         break
     }
 }
-# change add-http-tool (delta protocolo-mcp): 32 herramientas.
-Add-Check "tools/list expone las 32 herramientas" ($toolCount -eq 32) "contadas: $toolCount"
+# change add-yaml-tool (delta protocolo-mcp, design D5): 33 herramientas.
+Add-Check "tools/list expone las 33 herramientas" ($toolCount -eq 33) "contadas: $toolCount"
 
 Add-Check "tools/list incluye http con inputSchema" (($toolNames -contains "http") -and ($null -ne $httpEntry) -and ($httpEntry.inputSchema -is [PSCustomObject])) $toolNames
 
@@ -129,9 +135,40 @@ if ($null -ne $gitEntry) {
 }
 Add-Check "inputSchema de git incluye add/commit (paths/all/message)" $gitWriteOk "acciones: $($gitActions -join ',')"
 
+# inputSchema de yaml (change add-yaml-tool): parse/format/query/validate en el
+# enum de 'action' y propiedades yaml/file/route.
+$yamlWriteOk = $false
+$yamlActions = @()
+if ($null -ne $yamlEntry) {
+    $yprops = $yamlEntry.inputSchema.properties
+    if ($null -ne $yprops.action -and ($yprops.action.enum -is [Array])) { $yamlActions = @($yprops.action.enum) }
+    $yamlWriteOk = (@($yamlActions) -contains "parse") -and
+        (@($yamlActions) -contains "format") -and
+        (@($yamlActions) -contains "query") -and
+        (@($yamlActions) -contains "validate") -and
+        ($null -ne $yprops.yaml) -and ($null -ne $yprops.file) -and ($null -ne $yprops.route)
+}
+Add-Check "inputSchema de yaml incluye parse/format/query/validate (yaml/file/route)" $yamlWriteOk "acciones: $($yamlActions -join ',')"
+
 Add-Check "tools/call echo devuelve 'smoke-ok'" $stdoutText.Contains("smoke-ok") $stdoutText
 
-$pingLine = ($stdoutLines | Where-Object { $_ -match '"id"\s*:\s*4' } | Select-Object -First 1)
+# Resultados de los tools/call yaml (ids 4/5/6) sobre el fixture sintetico.
+# Sin acentos en los patrones: PS 5.1 lee este script (UTF-8 sin BOM) como ANSI
+# y un patron acentuado no encajaria con la salida UTF-8 real.
+$yamlParseText = ""; $yamlQueryText = ""; $yamlValidateText = ""
+foreach ($l in $stdoutLines) {
+    try { $j = $l | ConvertFrom-Json } catch { continue }
+    if ($null -eq $j.result -or $null -eq $j.result.content) { continue }
+    $txt = [string](@($j.result.content) | Select-Object -First 1).text
+    if ($j.id -eq 4) { $yamlParseText = $txt }
+    elseif ($j.id -eq 5) { $yamlQueryText = $txt }
+    elseif ($j.id -eq 6) { $yamlValidateText = $txt }
+}
+Add-Check "yaml parse devuelve JSON con 'servicio': 'mcp-smoke'" $yamlParseText.Contains('"servicio": "mcp-smoke"') $yamlParseText
+Add-Check "yaml query deps.1 devuelve un array con 'yaml'" (([string]$yamlQueryText).Trim().StartsWith("[") -and $yamlQueryText.Contains('"yaml"')) $yamlQueryText
+Add-Check "yaml validate informa 'el documento YAML es parseable'" $yamlValidateText.Contains("el documento YAML es parseable") $yamlValidateText
+
+$pingLine = ($stdoutLines | Where-Object { $_ -match '"id"\s*:\s*7' } | Select-Object -First 1)
 $pingOk = ($null -ne $pingLine) -and ($pingLine -match '"result"\s*:\s*\{\s*\}')
 Add-Check "ping responde {}" $pingOk ([string]$pingLine)
 

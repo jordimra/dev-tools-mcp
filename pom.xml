@@ -83,6 +83,22 @@
         </dependency>
 
         <!--
+            SnakeYAML — parseo/formateo de YAML (YamlTool, change add-yaml-tool).
+            Design D1: org.yaml:snakeyaml:2.3, versión máxima disponible en el
+            repo Maven local (jar + pom: 1.29/2.2/2.3) → build offline garantizado,
+            sin fetch con red. Artefacto único sin transitivas de terceros (evita
+            mezclar versiones de Jackson, alternativa jackson-dataformat-yaml
+            descartada). snakeyaml 2.x: LoaderOptions obligatorio (permite fijar
+            codePointLimit, design D3), API sin los atajos inseguros de 1.x,
+            licencia Apache 2.0.
+        -->
+        <dependency>
+            <groupId>org.yaml</groupId>
+            <artifactId>snakeyaml</artifactId>
+            <version>2.3</version>
+        </dependency>
+
+        <!--
             Tika Parser OCR Module — OCR delegado (Apache Tika 3.3.0, licencia Apache 2.0).
             Design D1 (task 1.1, usuario): resuelto una vez vía Maven en el repo local
             para build offline (`mvn -o package`). Parte del ecosistema Apache ya
