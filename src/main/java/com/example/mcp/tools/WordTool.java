@@ -671,10 +671,18 @@ public class WordTool implements Tool {
         if (parent != null && !parent.exists() && !parent.mkdirs())
             throw new IOException("No se pudo crear el directorio: " + parent);
         File tmp = new File(parent, file.getName() + ".mcp_tmp");
-        try (OutputStream os = new FileOutputStream(tmp)) {
-            doc.write(os);
+        // D1 (fix-excel-word-tmp-cleanup): si la escritura del temporal o el
+        // reemplazo fallan, se elimina el temporal y el error se propaga
+        // (el adaptador lo convierte en isError).
+        try {
+            try (OutputStream os = new FileOutputStream(tmp)) {
+                doc.write(os);
+            }
+            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        } catch (Exception e) {
+            Files.deleteIfExists(tmp.toPath());
+            throw e;
         }
-        Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
     }
 
     private Pattern compilePattern(String patternStr, boolean useRegex) {
