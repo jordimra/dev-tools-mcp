@@ -88,7 +88,7 @@ public class Main {
                                   // write_cell, write_range, create, info, find
             new WordTool(),       // extract_text, info, list_sections, read_tables,
                                   // search, replace_text, append_text, create
-            new OcrTool(),        // image, pdf, available (FastOCR, Windows-only)
+            new OcrTool(),        // image, pdf, available (Tika Parser OCR 3.3.0 delega en Tesseract; solo lectura)
 
             // Análisis de .COM de DOS (8088/8086/80186/NEC V20)
             new ComDisasmTool(), // disasm_com: listado lineal/recursivo
