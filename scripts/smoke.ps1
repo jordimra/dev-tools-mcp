@@ -2,9 +2,9 @@
 #
 # Ejecuta el fat JAR con una sesion minima (initialize, notifications/initialized,
 # tools/list, tools/call echo, ping) y comprueba las salidas esperadas:
-# exit code 0, respuestas JSON-RPC correctas (32 herramientas con http en
-# inputSchema, echo, ping), cierre limpio en stderr y la linea de log por
-# peticion (D1).
+# exit code 0, respuestas JSON-RPC correctas (32 herramientas con http y
+# browser.wait_for en inputSchema, echo, ping), cierre limpio en stderr y la
+# linea de log por peticion (D1).
 #
 # Sin red, sin dependencias, idempotente. PowerShell 5.1+ (Windows).
 #
@@ -86,12 +86,14 @@ Add-Check "initialize responde protocolVersion" $stdoutText.Contains('"protocolV
 $toolCount = -1
 $toolNames = @()
 $httpEntry = $null
+$browserEntry = $null
 foreach ($l in $stdoutLines) {
     try { $j = $l | ConvertFrom-Json } catch { continue }
     if ($j.result -and ($j.result.tools -is [Array])) {
         $toolCount = @($j.result.tools).Count
         $toolNames = @($j.result.tools | ForEach-Object { $_.name })
         $httpEntry = @($j.result.tools) | Where-Object { $_.name -eq "http" } | Select-Object -First 1
+        $browserEntry = @($j.result.tools) | Where-Object { $_.name -eq "browser" } | Select-Object -First 1
         break
     }
 }
@@ -99,6 +101,18 @@ foreach ($l in $stdoutLines) {
 Add-Check "tools/list expone las 32 herramientas" ($toolCount -eq 32) "contadas: $toolCount"
 
 Add-Check "tools/list incluye http con inputSchema" (($toolNames -contains "http") -and ($null -ne $httpEntry) -and ($httpEntry.inputSchema -is [PSCustomObject])) $toolNames
+
+# wait_for en el inputSchema de browser (change add-browser-wait-for): la accion
+# figura en el enum de 'action' y existen las propiedades target/value/negate.
+$waitForInBrowser = $false
+if ($null -ne $browserEntry) {
+    $props = $browserEntry.inputSchema.properties
+    $actions = @()
+    if ($null -ne $props.action -and ($props.action.enum -is [Array])) { $actions = @($props.action.enum) }
+    $waitForInBrowser = (@($actions) -contains "wait_for") -and
+        ($null -ne $props.target) -and ($null -ne $props.value) -and ($null -ne $props.negate)
+}
+Add-Check "inputSchema de browser incluye wait_for (target/value/negate)" $waitForInBrowser "acciones: $($actions -join ',')"
 
 Add-Check "tools/call echo devuelve 'smoke-ok'" $stdoutText.Contains("smoke-ok") $stdoutText
 

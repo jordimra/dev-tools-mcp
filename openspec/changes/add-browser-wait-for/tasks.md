@@ -1,0 +1,27 @@
+# Tasks
+
+## 1. `BrowserTool`: schema y validación de `wait_for`
+
+- [x] 1.1 [APROBACIÓN] Ampliar el `inputSchema` de `BrowserTool` con `wait_for` (spec `browser` "Espera explícita (wait_for)", design D6/D7): añadir `wait_for` al enum de `action` (BrowserTool.java:98-101), nuevas propiedades `target` (enum `selector|url|title|js`, defecto `selector`), `value` (string) y `negate` (booleano, defecto `false`), y ajustar la descripción de `timeout_seconds` (start: 30/120; wait_for: 10/60). Verificación: tests en `BrowserToolTest` (JUnit 5): el schema expone `wait_for` y las nuevas propiedades; `wait_for` sin `value`, con `target` fuera del enum, y `negate:true` con `target:url` responden `isError`; `mvn -o test` verde.
+- [x] 1.2 [APROBACIÓN] Implementar la validación y el esqueleto de polling de `wait_for` (design D1/D2): validación de `timeout_seconds` (1-60, defecto 10; fuera de rango → `isError` indicando el rango), bucle de polling de 250 ms con primera comprobación inmediata, tiempo transcurrido con `System.nanoTime()` e `InterruptedException` → `isError` conservando el flag de interrupción. Verificación: tests en `BrowserToolTest`: `timeout_seconds` 0 y 120 → `isError` con rango 1-60; con un objetivo que nunca se cumple, la respuesta `isError` tarda al menos el timeout pedido y el número de comprobaciones es coherente con 250 ms; `mvn -o test` verde.
+
+## 2. Objetivos de `wait_for`
+
+- [x] 2.1 Implementar `target:selector` (defecto) con `negate` (spec "Espera explícita (wait_for)", design D2/D4): vía `W3cClient.findElements` (W3cClient.java:143), CSS por defecto o `using:xpath`; el objetivo se cumple si hay ≥1 coincidencia, o 0 coincidencias con `negate:true`. Verificación: tests con `FakeWebDriver` (sin red): elemento que aparece a los ~1 s → éxito con tiempo transcurrido y nº de comprobaciones; elemento que nunca aparece (timeout 2 s) → `isError` de timeout; elemento que desaparece → éxito con `negate:true`; selector XPath vía `using:xpath`; `mvn -o test` verde.
+- [x] 2.2 Implementar `target:url` y `target:title` (design D3): vía `getUrl`/`getTitle` (W3cClient.java:92/:127); el objetivo se cumple si la URL o el título actuales contienen `value` (substring case-sensitive). Verificación: tests con `FakeWebDriver`: URL y título que cambian con retardo → éxito de cada objetivo; URL que nunca contiene el valor (timeout) → `isError` indicando objetivo, valor, timeout y cómo verificar con `find`/`source`; `mvn -o test` verde.
+- [x] 2.3 Implementar `target:js` (design D5): reutilizar el envoltorio de la acción `script` vía `W3cClient.executeScript` (W3cClient.java:210); truthy si el resultado JSON no es `false`, ni `null`, ni `0`, ni cadena vacía; error de JavaScript → "no cumplido" y se sigue polling. Verificación: tests con `FakeWebDriver`: script falsy al inicio y truthy a los ~1 s → éxito; script que lanza excepción durante parte del polling y después es truthy → éxito; script que nunca es truthy → `isError` de timeout; `mvn -o test` verde.
+
+## 3. Respuesta, sesión muerta y documentación
+
+- [x] 3.1 Formatear la respuesta y tratar la sesión muerta (spec "Espera explícita (wait_for)" + "Errores y limpieza de sesiones", design D6): éxito `wait_for: OK — <target> (<value>) cumplido en X.X s (N comprobaciones)`; timeout → `isError` con objetivo, valor, timeout y verificación con `find`/`source`; sesión muerta durante el polling → detección, limpieza e `isError` (línea base del Requirement "Errores y limpieza de sesiones"). Verificación: tests con `FakeWebDriver`: formato de éxito (objetivo, tiempo, comprobaciones) y de timeout (objetivo, valor, timeout, sugerencia de verificación); sesión que muere durante la espera → `isError` de sesión muerta y `status` ya no la lista; `mvn -o test` verde.
+- [x] 3.2 Actualizar la sugerencia de "Interacción con elementos" y la documentación (delta MODIFIED de la spec): el mensaje `isError` de `click`/`fill`/`text`/`attribute` ante elemento ausente o stale sugiere `wait_for` además de `find`; añadir `wait_for` a la lista de acciones de `browser` en README.md (línea 67). Verificación: test en `BrowserToolTest` de que el `isError` de `click` sin coincidencias incluye `wait_for` y `find`; README.md incluye `wait_for`; `mvn -o test` verde.
+
+## 4. Verificación final
+
+- [x] 4.1 Build offline y smoke de protocolo: `mvn -o package` y `mvn -o test` verdes; smoke estándar (`initialize`, `notifications/initialized`, `tools/list`, `ping`) → 31 tools invariante, el `inputSchema` de `browser` incluye `wait_for` y el resto del protocolo es invariante (quirks y comportamientos de línea base sin cambios). Verificación: salidas del smoke comparadas con la línea base.
+- [x] 4.2 Verificación manual con navegadores reales (máquina de desarrollo): `wait_for` de cada objetivo contra páginas servidas en 127.0.0.1 (elemento que aparece con retardo, URL que cambia por navegación SPA, título que cambia, script con temporizador), `negate`, timeout de 60 s explícito y sesión muerta durante la espera; sin procesos huérfanos (`process list`). Verificación: checklist observable por spec (cada escenario produce la respuesta esperada).
+
+## Workflow follow-up
+
+- Archivar el cambio (`openspec archive`) una vez revisados los artefactos y con `mvn test` verde.
+- Verificar el archive: la spec `browser` incluye el Requirement "Espera explícita (wait_for)" y el Requirement "Interacción con elementos" actualizado; sin cambios en `protocolo-mcp` ni `seguridad-y-limites` (justificados en design D6).

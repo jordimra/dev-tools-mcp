@@ -58,6 +58,15 @@ public class BrowserTool implements Tool {
     /** Tope de salida de source y script (spec seguridad-y-limites). */
     static final int OUTPUT_MAX = 100_000;
 
+    /** wait_for: timeout defecto y tope (design D1, DEC-W1). */
+    static final int WAIT_DEFAULT_TIMEOUT_S = 10;
+    static final int WAIT_MAX_TIMEOUT_S = 60;
+    /** wait_for: intervalo de polling fijo (design D2, DEC-W2). */
+    static final int WAIT_POLL_MS = 250;
+    /** wait_for: objetivos válidos (spec «Espera explícita (wait_for)»). */
+    static final java.util.Set<String> WAIT_TARGETS =
+            java.util.Set.of("selector", "url", "title", "js");
+
     private final ObjectMapper json = new ObjectMapper();
     /** Sesiones activas: navegador → sesión (una por navegador, DEC-B2). */
     private final Map<String, BrowserSession> sessions = new LinkedHashMap<>();
@@ -88,7 +97,9 @@ public class BrowserTool implements Tool {
                "página (source), elementos (find, click, fill, text, attribute; " +
                "selector CSS por defecto o using:xpath), screenshot (PNG a fichero) " +
                "y script (JavaScript síncrono). Parámetros 'action' y 'browser' " +
-               "(chrome|edge|firefox); sesiones concurrentes por navegador.";
+               "(chrome|edge|firefox); sesiones concurrentes por navegador. " +
+                "wait_for: espera explícita (target selector|url|title|js, " +
+                "timeout 10-60 s).";
     }
 
     @Override
@@ -97,7 +108,8 @@ public class BrowserTool implements Tool {
         props.put("action",  Map.of("type", "string",
             "enum", List.of("start", "close", "status", "open", "back",
                 "forward", "refresh", "url", "title", "source", "find",
-                "click", "fill", "text", "attribute", "screenshot", "script"),
+                "click", "fill", "text", "attribute", "screenshot", "script",
+                "wait_for"),
             "description", "Operación a realizar"));
         props.put("browser", Map.of("type", "string",
             "enum", List.of("chrome", "edge", "firefox"),
@@ -107,7 +119,8 @@ public class BrowserTool implements Tool {
         props.put("headless",Map.of("type", "boolean",
             "description", "Abrir sin ventanas visibles (start; por defecto true)"));
         props.put("timeout_seconds", Map.of("type", "integer",
-            "description", "Tiempo máximo de carga en segundos (start; defecto 30, máximo 120)"));
+            "description", "Tiempo máximo en segundos: carga de página (start; "
+                + "defecto 30, máximo 120) o espera (wait_for; defecto 10, máximo 60)"));
         props.put("driver_path", Map.of("type", "string",
             "description", "Ruta explícita del ejecutable del driver (start)"));
         props.put("selector", Map.of("type", "string",
@@ -128,6 +141,17 @@ public class BrowserTool implements Tool {
                 "expresión final o un return explícito"));
         props.put("args",    Map.of("type", "array",
             "description", "Argumentos primitivos para el script (script)"));
+        props.put("target",  Map.of("type", "string",
+            "enum", List.of("selector", "url", "title", "js"),
+            "description", "Objetivo de wait_for (defecto selector): selector "
+                + "(CSS por defecto o using:xpath), url o title (substring) o "
+                + "js (script que evalúe a valor truthy)"));
+        props.put("value",   Map.of("type", "string",
+            "description", "Valor esperado de wait_for: selector (target:selector), "
+                + "substring (target:url o title) o código JavaScript (target:js)"));
+        props.put("negate",  Map.of("type", "boolean",
+            "description", "wait_for: esperar a que el selector DEJE de coincidir "
+                + "(solo target:selector; defecto false)"));
         return Map.of("type", "object", "properties", props,
             "required", List.of("action"));
     }
@@ -152,6 +176,7 @@ public class BrowserTool implements Tool {
             case "attribute" -> attribute(args);
             case "source"   -> source(args);
             case "script"   -> script(args);
+            case "wait_for" -> waitFor(args);
             case "screenshot" -> screenshot(args);
             default -> throw new IllegalStateException(
                 "Acción aún no implementada: " + action);
@@ -380,12 +405,13 @@ public class BrowserTool implements Tool {
         });
     }
 
-    /** Primer elemento que coincide o error sugiriendo `find` (spec «Interacción»). */
+    /** Primer elemento que coincide o error sugiriendo `wait_for`/`find` (spec «Interacción»). */
     private String firstElement(BrowserSession s, String using, String selector) {
         List<String> els = s.client().findElements(s.id(), using, selector);
         if (els.isEmpty())
             throw new IllegalArgumentException("Sin coincidencias para " + using + " '" + selector
-                + "' (revísalo con la acción 'find')");
+                + "' (usa la acción 'wait_for' si el elemento puede aparecer; "
+                + "revísalo con la acción 'find')");
         return els.get(0);
     }
 
@@ -430,11 +456,24 @@ public class BrowserTool implements Tool {
         String browser = ToolArgs.requiredStr(args, "browser");
         String code = ToolArgs.requiredStr(args, "code");
         List<Object> jsArgs = scriptArgs(args);
-        String wrapped = "return (function(){ try { return eval(" + stringLiteral(code)
+        return withSession(browser, s ->
+            truncateOutput(renderResult(
+                s.client().executeScript(s.id(), wrapScript(code), jsArgs))));
+    }
+
+    /**
+     * Envuelve el código del usuario para que una expresión suelta devuelva su
+     * valor: W3C compila el script como cuerpo de función y exige return
+     * explícito; {@code eval} devuelve el valor de completación de la última
+     * sentencia con acceso a los args W3C vía {@code arguments}; si el código
+     * usa {@code return} a nivel superior (ilegal en eval), se reenvuelve como
+     * cuerpo de función (design D2). Lo comparten la acción {@code script} y
+     * el objetivo {@code js} de {@code wait_for} (design D5).
+     */
+    static String wrapScript(String code) {
+        return "return (function(){ try { return eval(" + stringLiteral(code)
             + "); } catch (e) { if (e instanceof SyntaxError && /return/.test(e.message)) "
             + "return (function(){" + code + "}).apply(null, arguments); throw e; } })()";
-        return withSession(browser, s ->
-            truncateOutput(renderResult(s.client().executeScript(s.id(), wrapped, jsArgs))));
     }
 
     /** El código JS como literal de string (comillas y escapes seguros para eval). */
@@ -499,6 +538,133 @@ public class BrowserTool implements Tool {
         if (s.length() <= OUTPUT_MAX) return s;
         return s.substring(0, OUTPUT_MAX) + "\n\n[contenido truncado: " + (s.length() - OUTPUT_MAX)
             + " caracteres omitidos — límite de " + OUTPUT_MAX + " alcanzado]";
+    }
+
+    // ---------------------------------------------------------------------
+    // Espera explícita (tareas 1.1-3.1, spec «Espera explícita (wait_for)»)
+    // ---------------------------------------------------------------------
+
+    /**
+     * wait_for: espera explícita con polling fijo de 250 ms (design D2/D7).
+     * Validación de argumentos: {@code target} (enum, defecto {@code selector}),
+     * {@code value} (obligatorio), {@code negate} (solo {@code target:selector},
+     * design D4) y {@code timeout_seconds} 1-60 (design D1).
+     */
+    private String waitFor(Map<String, Object> args) {
+        String targetRaw = ToolArgs.optStr(args, "target");
+        String target = (targetRaw == null || targetRaw.isBlank())
+            ? "selector" : targetRaw.strip().toLowerCase(Locale.ROOT);
+        if (!WAIT_TARGETS.contains(target))
+            throw new IllegalArgumentException("target no válido: '" + target
+                + "' (valores: selector, url, title, js)");
+        String value = ToolArgs.optStr(args, "value");
+        if (value == null || value.isBlank())
+            throw new IllegalArgumentException("wait_for requiere el argumento 'value' "
+                + "(valor esperado del objetivo '" + target + "')");
+        boolean negate = boolArg(args, "negate", false);
+        if (negate && !target.equals("selector"))
+            throw new IllegalArgumentException("negate solo es válido con target:selector "
+                + "(objetivo actual: '" + target + "'); para los demás objetivos exprese "
+                + "la negación en el valor o el script (design D4)");
+        int timeoutS = waitForTimeoutSeconds(args);
+        String using = usingArg(args);
+        String browser = ToolArgs.requiredStr(args, "browser");
+        return withSession(browser, s -> {
+            long startNanos = System.nanoTime();
+            long deadlineNanos = startNanos
+                + java.util.concurrent.TimeUnit.SECONDS.toNanos(timeoutS);
+            int checks = 0;
+            while (true) {
+                checks++;
+                boolean met;
+                try {
+                    met = targetMet(s, target, value, negate, using);
+                } catch (W3cException e) {
+                    if (e.isDead()) throw e; // sesión muerta: la limpia withSession
+                    if (target.equals("js")) continue; // error JS: no cumplido (design D5)
+                    throw e;
+                }
+                if (met) {
+                    double secs = (System.nanoTime() - startNanos) / 1_000_000_000.0;
+                    return String.format(Locale.ROOT,
+                        "wait_for: OK — %s (%s) cumplido en %.1f s (%d comprobaciones)",
+                        target, describeValue(value), secs, checks);
+                }
+                if (System.nanoTime() >= deadlineNanos)
+                    throw new IllegalStateException(
+                        timeoutMessage(target, value, timeoutS));
+                try {
+                    Thread.sleep(WAIT_POLL_MS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalArgumentException(
+                        "La espera wait_for fue interrumpida");
+                }
+            }
+        });
+    }
+
+    /**
+     * wait_for: resolución del timeout (design D1): ausente → 10 s; fuera de
+     * 1-60 → error indicando el rango. Package-private para tests sin espera.
+     */
+    static int waitForTimeoutSeconds(Map<String, Object> args) {
+        Object v = args.get("timeout_seconds");
+        if (!(v instanceof Number n)) return WAIT_DEFAULT_TIMEOUT_S;
+        int t = n.intValue();
+        if (t < 1 || t > WAIT_MAX_TIMEOUT_S)
+            throw new IllegalArgumentException("timeout_seconds de wait_for debe estar "
+                + "entre 1 y " + WAIT_MAX_TIMEOUT_S + " (recibido: " + t + ")");
+        return t;
+    }
+
+    /**
+     * wait_for: comprobación de un objetivo (design D3-D5, DEC-W3 a DEC-W5):
+     *  - {@code selector}: ≥1 coincidencia en {@code findElements} (0 con
+     *    {@code negate}); CSS por defecto o XPath vía {@code using};
+     *  - {@code url}/{@code title}: la URL o el título actuales contienen
+     *    {@code value} (substring case-sensitive);
+     *  - {@code js}: el script (envoltorio común con la acción {@code script})
+     *    evalúa a un valor JSON truthy.
+     */
+    private boolean targetMet(BrowserSession s, String target, String value,
+                              boolean negate, String using) {
+        return switch (target) {
+            case "selector" -> {
+                List<String> els = s.client().findElements(s.id(), using, value);
+                yield negate ? els.isEmpty() : !els.isEmpty();
+            }
+            case "url" -> s.client().getUrl(s.id()).contains(value);
+            case "title" -> s.client().getTitle(s.id()).contains(value);
+            case "js" -> isTruthyJson(
+                s.client().executeScript(s.id(), wrapScript(value), List.of()));
+            default -> throw new IllegalArgumentException("target no válido: '" + target + "'");
+        };
+    }
+
+    /**
+     * wait_for js: el resultado JSON es truthy si no es {@code false},
+     * {@code null}, {@code 0} ni cadena vacía (design D5, DEC-W5).
+     * Package-private para tests.
+     */
+    static boolean isTruthyJson(JsonNode n) {
+        if (n == null || n.isNull()) return false;
+        if (n.isBoolean()) return n.asBoolean();
+        if (n.isNumber()) return n.doubleValue() != 0.0;
+        if (n.isTextual()) return !n.asText().isEmpty();
+        return true; // arrays y objetos: truthy
+    }
+
+    /** Valor para los mensajes: truncado a 100 caracteres (design D6: una línea). */
+    private static String describeValue(String v) {
+        return v.length() <= 100 ? v : v.substring(0, 100) + "…";
+    }
+
+    /** Mensaje de timeout: objetivo, valor, timeout y cómo verificar (design D6). */
+    private static String timeoutMessage(String target, String value, int timeoutS) {
+        return "wait_for: el objetivo " + target + " (" + describeValue(value) + ") no se "
+            + "cumplió en " + timeoutS + " s (verifica el estado de la página con las "
+            + "acciones 'find' o 'source')";
     }
 
     /** Capacidades W3C de arranque (design D4). */

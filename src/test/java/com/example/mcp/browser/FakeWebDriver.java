@@ -19,8 +19,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Driver W3C sintético para tests (design D8): servidor HTTP en localhost
@@ -73,6 +75,38 @@ public final class FakeWebDriver implements AutoCloseable {
     private volatile long slowMs = 500;
     private volatile String source = "<html><head><title>Prueba</title></head><body>hola</body></html>";
     private volatile boolean staleMode = false;
+
+    // Retardos relativos al arranque de sesión (change add-browser-wait-for, design D8):
+    // elementos que aparecen/desaparecen, URL/título que cambian (navegación SPA) y
+    // scripts falsy o con error durante un intervalo (valor 42 al cumplirse el retardo).
+    private final Map<String, Long> elementAppearDelayMs = new ConcurrentHashMap<>();
+    private final Map<String, Long> elementGoneDelayMs = new ConcurrentHashMap<>();
+    private volatile long jsDelayMs = 0;
+    private volatile long urlDelayMs = 0;
+    private volatile String delayedUrl = "";
+    private volatile String delayedTitle = "";
+
+    /** Selector que pasa a coincidir (≥1 elemento) tras {@code ms} ms desde el arranque de sesión. */
+    public void setElementAppearDelay(String selector, long ms) {
+        elementAppearDelayMs.put(selector, ms);
+    }
+
+    /** Selector que deja de coincidir tras {@code ms} ms desde el arranque de sesión. */
+    public void setElementGoneDelay(String selector, long ms) {
+        elementGoneDelayMs.put(selector, ms);
+    }
+
+    /** Retardo de los scripts "delay"/"boomdelay" de /execute/sync (ms desde el arranque). */
+    public void setJsDelay(long ms) {
+        this.jsDelayMs = ms;
+    }
+
+    /** URL y título de la sesión pasan a (url, title) tras {@code ms} ms (navegación SPA). */
+    public void setDelayedUrl(String url, String title, long ms) {
+        this.delayedUrl = url;
+        this.delayedTitle = title;
+        this.urlDelayMs = ms;
+    }
 
     // Registro de operaciones (para asserts)
     private final List<String> clicked = new CopyOnWriteArrayList<>();
@@ -219,8 +253,8 @@ public final class FakeWebDriver implements AutoCloseable {
 
             String tail = seg.length > 1 ? "/" + String.join("/", java.util.Arrays.copyOfRange(seg, 1, seg.length)) : "";
             switch (method + " " + tail) {
-                case "GET /url"      -> { send(ex, 200, wrap(TextNode.valueOf(s.url))); }
-                case "GET /title"    -> { send(ex, 200, wrap(TextNode.valueOf(s.title))); }
+                case "GET /url"      -> { send(ex, 200, wrap(TextNode.valueOf(effectiveUrl(s)))); }
+                case "GET /title"    -> { send(ex, 200, wrap(TextNode.valueOf(effectiveTitle(s)))); }
                 case "GET /source"   -> { send(ex, 200, wrap(TextNode.valueOf(source))); }
                 case "GET /screenshot" -> { send(ex, 200, wrap(TextNode.valueOf(PNG_1X1_B64))); }
                 case "POST /url"     -> {
@@ -243,7 +277,7 @@ public final class FakeWebDriver implements AutoCloseable {
                 }
                 case "POST /elements" -> {
                     String value = reqBody.path("value").asText("");
-                    send(ex, 200, wrap(elementsFor(value)));
+                    send(ex, 200, wrap(elementsFor(value, s)));
                 }
                 case "POST /execute/sync" -> {
                     String script = reqBody.path("script").asText("");
@@ -254,6 +288,28 @@ public final class FakeWebDriver implements AutoCloseable {
                     String code = userCodeOf(script);
                     if (code.contains("throw")) {
                         send(ex, 500, error("javascript error", "Uncaught Error: boom"));
+                        return;
+                    }
+                    // Reglas de retardo (change add-browser-wait-for): relativas al
+                    // arranque de la sesión; al cumplirse el retardo el valor pasa a 42.
+                    long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - s.startNanos);
+                    if (code.contains("boomdelay")) {
+                        // "javascript error" mientras dure el retardo; valor 42 después.
+                        if (jsDelayMs > 0 && elapsedMs < jsDelayMs) {
+                            send(ex, 500, error("javascript error", "Uncaught Error: boom"));
+                        } else {
+                            send(ex, 200, wrap(IntNode.valueOf(42)));
+                        }
+                        return;
+                    }
+                    if (code.contains("delay")) {
+                        // null (falsy) mientras dure el retardo; valor 42 después.
+                        send(ex, 200, wrap(jsDelayMs > 0 && elapsedMs < jsDelayMs
+                            ? NullNode.getInstance() : IntNode.valueOf(42)));
+                        return;
+                    }
+                    if (code.contains("falsy")) {
+                        send(ex, 200, wrap(NullNode.getInstance()));
                         return;
                     }
                     if (strictScriptReturn && !script.contains("return")) {
@@ -343,8 +399,15 @@ public final class FakeWebDriver implements AutoCloseable {
     }
 
     /** Construye la lista de elementos según el selector (comportamiento simulado). */
-    private JsonNode elementsFor(String value) {
+    private JsonNode elementsFor(String value, Session s) {
         ArrayNode arr = json.createArrayNode();
+        // Retardos de aparición/desaparición (change add-browser-wait-for): el
+        // selector no coincide antes de aparecer o después de desaparecer.
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - s.startNanos);
+        Long appear = elementAppearDelayMs.get(value);
+        if (appear != null && elapsedMs < appear) return arr;
+        Long gone = elementGoneDelayMs.get(value);
+        if (gone != null && elapsedMs >= gone) return arr;
         List<String> ids = new ArrayList<>();
         if (value.equals("none") || value.equals("missing")) {
             ids = List.of();
@@ -385,12 +448,27 @@ public final class FakeWebDriver implements AutoCloseable {
         }
     }
 
-    /** Sesión simulada: id, url y título actuales. */
+    /** URL efectiva: si hay cambio retardado programado, cambia al cumplirse (SPA). */
+    private String effectiveUrl(Session s) {
+        return urlDelayMs > 0 && System.nanoTime() - s.startNanos
+                >= TimeUnit.MILLISECONDS.toNanos(urlDelayMs)
+            ? delayedUrl : s.url;
+    }
+
+    /** Título efectivo (mismo retardo que {@link #effectiveUrl}). */
+    private String effectiveTitle(Session s) {
+        return urlDelayMs > 0 && System.nanoTime() - s.startNanos
+                >= TimeUnit.MILLISECONDS.toNanos(urlDelayMs)
+            ? delayedTitle : s.title;
+    }
+
+    /** Sesión simulada: id, url y título actuales, y marca de arranque (para retardos). */
     static final class Session {
         final String id;
         volatile String url = "about:blank";
         volatile String title = "(sin título)";
         volatile long pageLoadMs = 0;
+        final long startNanos = System.nanoTime();
 
         Session(String id) { this.id = id; }
     }

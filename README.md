@@ -64,7 +64,7 @@ Get-Content req.jsonl -Encoding UTF8 | java -jar target\mcp-server.jar
 | `service` | `list`, `start`, `stop` |
 | `file` | `read`, `write`, `append`, `delete`, `move`, `copy`, `list_dir`, `tree`, `file_info`, `create_dir`, `search_content`, `find_files`, `replace_in_file` |
 | `shell` | `cmd`, `powershell`, `run` (con timeout y captura de stderr) |
-| `browser` | Chrome/Edge/Firefox vía WebDriver W3C: `start`, `close`, `status`, `open`, `back`, `forward`, `refresh`, `url`, `title`, `source`, `find`, `click`, `fill`, `text`, `attribute`, `screenshot`, `script` |
+| `browser` | Chrome/Edge/Firefox vía WebDriver W3C: `start`, `close`, `status`, `open`, `back`, `forward`, `refresh`, `url`, `title`, `source`, `find`, `click`, `fill`, `text`, `attribute`, `screenshot`, `script`, `wait_for` |
 | `markdown` | `to_html`, `to_text`, `extract_toc`, `extract_links`, `summary` |
 | `sqlite` | `query`, `execute`, `list_tables`, `describe_table`, `list_databases` |
 | `pdf` | `extract_text`, `extract_page`, `info`, `list_pages`, `search` |

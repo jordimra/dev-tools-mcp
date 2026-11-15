@@ -321,13 +321,14 @@ class BrowserToolTest {
     }
 
     @Test
-    @DisplayName("click sin coincidencias → isError sugiriendo find")
+    @DisplayName("click sin coincidencias → isError sugiriendo wait_for y find (MODIFIED «Interacción»)")
     void clickNoMatch() {
         tool.execute(args("action", "start", "browser", "chrome"));
         var e = assertThrows(IllegalArgumentException.class,
             () -> tool.execute(args("action", "click", "browser", "chrome",
                 "selector", "missing")));
         assertTrue(e.getMessage().contains("Sin coincidencias"), e.getMessage());
+        assertTrue(e.getMessage().contains("'wait_for'"), e.getMessage());
         assertTrue(e.getMessage().contains("'find'"), e.getMessage());
     }
 
@@ -528,5 +529,231 @@ class BrowserToolTest {
         tool.shutdown();
         assertEquals("Sin sesiones activas", tool.execute(args("action", "status")));
         assertTrue(fakes.stream().allMatch(FakeWebDriver::isClosed));
+    }
+
+    // ---------------------------------------------------------------------
+    // wait_for (change add-browser-wait-for)
+    // ---------------------------------------------------------------------
+
+    @Test
+    @DisplayName("wait_for: el inputSchema expone la acción y target/value/negate")
+    void waitForSchema() {
+        var schema = tool.inputSchema();
+        var props = (Map<String, Object>) schema.get("properties");
+        var action = (Map<String, Object>) props.get("action");
+        assertTrue(((List<?>) action.get("enum")).contains("wait_for"), action.toString());
+        var target = (Map<String, Object>) props.get("target");
+        assertEquals(List.of("selector", "url", "title", "js"), target.get("enum"));
+        assertNotNull(props.get("value"));
+        assertNotNull(props.get("negate"));
+    }
+
+    @Test
+    @DisplayName("wait_for sin value → error indicando el argumento")
+    void waitForSinValue() {
+        var e = assertThrows(IllegalArgumentException.class,
+            () -> tool.execute(args("action", "wait_for", "browser", "chrome",
+                "target", "selector")));
+        assertTrue(e.getMessage().contains("'value'"), e.getMessage());
+    }
+
+    @Test
+    @DisplayName("wait_for con target fuera del enum → error indicando los valores")
+    void waitForTargetInvalido() {
+        var e = assertThrows(IllegalArgumentException.class,
+            () -> tool.execute(args("action", "wait_for", "browser", "chrome",
+                "target", "xpath", "value", "x")));
+        assertTrue(e.getMessage().contains("target no válido"), e.getMessage());
+        assertTrue(e.getMessage().contains("selector, url, title, js"), e.getMessage());
+    }
+
+    @Test
+    @DisplayName("wait_for con negate y target:url → error (solo selector)")
+    void waitForNegateOtroObjetivo() {
+        var e = assertThrows(IllegalArgumentException.class,
+            () -> tool.execute(args("action", "wait_for", "browser", "chrome",
+                "target", "url", "value", "x", "negate", true)));
+        assertTrue(e.getMessage().contains("negate solo es válido con target:selector"),
+            e.getMessage());
+    }
+
+    @Test
+    @DisplayName("wait_for: timeout_seconds 0 y 120 → error con el rango 1-60")
+    void waitForTimeoutFueraDeRango() {
+        for (int t : new int[] {0, 120}) {
+            var e = assertThrows(IllegalArgumentException.class,
+                () -> tool.execute(args("action", "wait_for", "browser", "chrome",
+                    "value", "x", "timeout_seconds", t)),
+                "timeout " + t + " fuera de rango");
+            assertTrue(e.getMessage().contains("entre 1 y 60"), e.getMessage());
+        }
+    }
+
+    @Test
+    @DisplayName("wait_for: objetivo que nunca se cumple dura al menos el timeout (polling 250 ms)")
+    void waitForNuncaCumplido() throws Exception {
+        tool.execute(args("action", "start", "browser", "chrome"));
+        long inicio = System.nanoTime();
+        var e = assertThrows(IllegalStateException.class,
+            () -> tool.execute(args("action", "wait_for", "browser", "chrome",
+                "target", "selector", "value", "none", "timeout_seconds", 2)));
+        long ms = (System.nanoTime() - inicio) / 1_000_000;
+        assertTrue(ms >= 1_900, "debe durar al menos el timeout (2 s): " + ms + " ms");
+        assertTrue(ms < 3_500, "el polling no debe superar el timeout + holgura: " + ms + " ms");
+        assertTrue(e.getMessage().contains("none"), e.getMessage());
+        assertTrue(e.getMessage().contains("2 s"), e.getMessage());
+        assertTrue(e.getMessage().contains("find") && e.getMessage().contains("source"),
+            e.getMessage());
+    }
+
+    @Test
+    @DisplayName("wait_for selector: elemento que aparece a los ~1 s → OK con tiempo y comprobaciones")
+    void waitForSelectorApareceConRetardo() throws Exception {
+        tool.execute(args("action", "start", "browser", "chrome"));
+        current().setElementAppearDelay("tarde", 1_000);
+        long inicio = System.nanoTime();
+        String out = tool.execute(args("action", "wait_for", "browser", "chrome",
+            "value", "tarde"));
+        long ms = (System.nanoTime() - inicio) / 1_000_000;
+        assertTrue(out.matches(".*wait_for: OK \\u2014 selector \\(tarde\\) cumplido en "
+                + "[0-9]+\\.[0-9] s \\([0-9]+ comprobaciones\\).*"), out);
+        assertTrue(ms >= 900 && ms < 2_500, "debe esperar ~1 s: " + ms + " ms");
+        int checks = Integer.parseInt(
+            out.substring(out.lastIndexOf('(') + 1, out.lastIndexOf(" comprobaciones")));
+        assertTrue(checks >= 3 && checks <= 10,
+            "comprobaciones coherentes con el polling de 250 ms: " + checks);
+    }
+
+    @Test
+    @DisplayName("wait_for selector negate: elemento que desaparece → OK al dejar de coincidir")
+    void waitForSelectorNegateDesaparece() throws Exception {
+        tool.execute(args("action", "start", "browser", "chrome"));
+        current().setElementGoneDelay("desaparece", 700);
+        long inicio = System.nanoTime();
+        String out = tool.execute(args("action", "wait_for", "browser", "chrome",
+            "value", "desaparece", "negate", true));
+        long ms = (System.nanoTime() - inicio) / 1_000_000;
+        assertTrue(out.contains("wait_for: OK"), out);
+        assertTrue(ms >= 600 && ms < 2_000, "debe esperar ~0,7 s: " + ms + " ms");
+    }
+
+    @Test
+    @DisplayName("wait_for selector con using:xpath → objetivo evaluado con XPath")
+    void waitForSelectorXPath() {
+        tool.execute(args("action", "start", "browser", "chrome"));
+        current().setElementAppearDelay("xpath-tarde", 500);
+        String out = tool.execute(args("action", "wait_for", "browser", "chrome",
+            "value", "xpath-tarde", "using", "xpath"));
+        assertTrue(out.contains("wait_for: OK"), out);
+        assertTrue(out.contains("xpath-tarde"), out);
+    }
+
+    @Test
+    @DisplayName("wait_for url: URL que cambia con retardo → OK (substring case-sensitive)")
+    void waitForUrlConRetardo() throws Exception {
+        tool.execute(args("action", "start", "browser", "chrome"));
+        current().setDelayedUrl("http://spa/resultado", "Título final", 1_000);
+        long inicio = System.nanoTime();
+        String out = tool.execute(args("action", "wait_for", "browser", "chrome",
+            "target", "url", "value", "resultado"));
+        long ms = (System.nanoTime() - inicio) / 1_000_000;
+        assertTrue(out.contains("wait_for: OK"), out);
+        assertTrue(out.contains("url (resultado)"), out);
+        assertTrue(ms >= 900 && ms < 2_500, "debe esperar ~1 s: " + ms + " ms");
+    }
+
+    @Test
+    @DisplayName("wait_for title: título que cambia con retardo → OK")
+    void waitForTitleConRetardo() {
+        tool.execute(args("action", "start", "browser", "chrome"));
+        current().setDelayedUrl("http://spa/x", "Título listo", 600);
+        String out = tool.execute(args("action", "wait_for", "browser", "chrome",
+            "target", "title", "value", "listo"));
+        assertTrue(out.contains("wait_for: OK"), out);
+        assertTrue(out.contains("title (listo)"), out);
+    }
+
+    @Test
+    @DisplayName("wait_for url que nunca contiene el valor → isError con objetivo, valor, timeout y find/source")
+    void waitForUrlNuncaCumplido() {
+        tool.execute(args("action", "start", "browser", "chrome"));
+        var e = assertThrows(IllegalStateException.class,
+            () -> tool.execute(args("action", "wait_for", "browser", "chrome",
+                "target", "url", "value", "inexistente", "timeout_seconds", 1)));
+        assertTrue(e.getMessage().contains("url"), e.getMessage());
+        assertTrue(e.getMessage().contains("inexistente"), e.getMessage());
+        assertTrue(e.getMessage().contains("1 s"), e.getMessage());
+        assertTrue(e.getMessage().contains("find") && e.getMessage().contains("source"),
+            e.getMessage());
+    }
+
+    @Test
+    @DisplayName("wait_for js: script falsy al inicio y truthy a los ~1 s → OK")
+    void waitForJsFalsyATruthy() throws Exception {
+        tool.execute(args("action", "start", "browser", "chrome"));
+        current().setJsDelay(1_000);
+        long inicio = System.nanoTime();
+        String out = tool.execute(args("action", "wait_for", "browser", "chrome",
+            "target", "js", "value", "wait_delay"));
+        long ms = (System.nanoTime() - inicio) / 1_000_000;
+        assertTrue(out.contains("wait_for: OK"), out);
+        assertTrue(out.contains("js (wait_delay)"), out);
+        assertTrue(ms >= 900 && ms < 2_500, "debe esperar ~1 s: " + ms + " ms");
+    }
+
+    @Test
+    @DisplayName("wait_for js: error JS durante parte del polling y luego truthy → OK")
+    void waitForJsErrorIntermedio() {
+        tool.execute(args("action", "start", "browser", "chrome"));
+        current().setJsDelay(800);
+        String out = tool.execute(args("action", "wait_for", "browser", "chrome",
+            "target", "js", "value", "wait_boomdelay"));
+        assertTrue(out.contains("wait_for: OK"), out);
+        assertTrue(out.contains("js (wait_boomdelay)"), out);
+    }
+
+    @Test
+    @DisplayName("wait_for js que nunca es truthy → isError de timeout")
+    void waitForJsNuncaTruthy() {
+        tool.execute(args("action", "start", "browser", "chrome"));
+        var e = assertThrows(IllegalStateException.class,
+            () -> tool.execute(args("action", "wait_for", "browser", "chrome",
+                "target", "js", "value", "wait_falsy", "timeout_seconds", 1)));
+        assertTrue(e.getMessage().contains("js"), e.getMessage());
+        assertTrue(e.getMessage().contains("wait_falsy"), e.getMessage());
+        assertTrue(e.getMessage().contains("1 s"), e.getMessage());
+    }
+
+    @Test
+    @DisplayName("wait_for js: semántica truthy del resultado JSON (false/null/0/'' falsy; resto truthy)")
+    void isTruthyJsonSemantica() throws Exception {
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        assertFalse(BrowserTool.isTruthyJson(mapper.readTree("false")));
+        assertFalse(BrowserTool.isTruthyJson(mapper.readTree("null")));
+        assertFalse(BrowserTool.isTruthyJson(mapper.readTree("0")));
+        assertFalse(BrowserTool.isTruthyJson(mapper.readTree("\"\"")));
+        assertTrue(BrowserTool.isTruthyJson(mapper.readTree("1")));
+        assertTrue(BrowserTool.isTruthyJson(mapper.readTree("42")));
+        assertTrue(BrowserTool.isTruthyJson(mapper.readTree("\"ok\"")));
+        assertTrue(BrowserTool.isTruthyJson(mapper.readTree("[1]")));
+        assertTrue(BrowserTool.isTruthyJson(mapper.readTree("{}")));
+    }
+
+    @Test
+    @DisplayName("wait_for: sesión que muere durante la espera → isError de sesión muerta y status sin ella")
+    void waitForSesionMuertaDuranteLaEspera() throws Exception {
+        tool.execute(args("action", "start", "browser", "chrome"));
+        FakeWebDriver fake = current();
+        Thread killer = new Thread(() -> {
+            try { Thread.sleep(500); } catch (InterruptedException ignored) { }
+            fake.killSession("s1"); // la sesión deja de existir "externamente" a mitad de la espera
+        });
+        killer.start();
+        var e = assertThrows(IllegalArgumentException.class,
+            () -> tool.execute(args("action", "wait_for", "browser", "chrome",
+                "value", "none", "timeout_seconds", 5)));
+        assertTrue(e.getMessage().contains("muerta"), e.getMessage());
+        assertEquals("Sin sesiones activas", tool.execute(args("action", "status")));
+        killer.join(2_000);
     }
 }
