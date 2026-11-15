@@ -1,6 +1,7 @@
 package com.example.mcp.tools;
 
 import com.example.mcp.Tool;
+import com.example.mcp.ToolArgs;
 
 import java.sql.*;
 import java.util.*;
@@ -74,7 +75,7 @@ public class SqliteTool implements Tool {
 
     @Override
     public String execute(Map<String, Object> args) {
-        String action = required(args, "action");
+        String action = ToolArgs.requiredParam(args, "action");
         return switch (action) {
             case "query"          -> query(args);
             case "execute"        -> executeSql(args);
@@ -88,8 +89,8 @@ public class SqliteTool implements Tool {
     // -------------------------------------------------------------------------
 
     private String query(Map<String, Object> args) {
-        String dbPath = required(args, "db_path");
-        String sql    = required(args, "sql");
+        String dbPath = ToolArgs.requiredParam(args, "db_path");
+        String sql    = ToolArgs.requiredParam(args, "sql");
         int maxRows   = args.containsKey("max_rows") ? ((Number) args.get("max_rows")).intValue() : 100;
 
         try (Connection conn = connect(dbPath);
@@ -122,8 +123,8 @@ public class SqliteTool implements Tool {
     }
 
     private String executeSql(Map<String, Object> args) {
-        String dbPath = required(args, "db_path");
-        String sql    = required(args, "sql");
+        String dbPath = ToolArgs.requiredParam(args, "db_path");
+        String sql    = ToolArgs.requiredParam(args, "sql");
 
         try (Connection conn = connect(dbPath);
              Statement  stmt = conn.createStatement()) {
@@ -136,7 +137,7 @@ public class SqliteTool implements Tool {
     }
 
     private String listTables(Map<String, Object> args) {
-        String dbPath = required(args, "db_path");
+        String dbPath = ToolArgs.requiredParam(args, "db_path");
 
         try (Connection conn = connect(dbPath);
              Statement  stmt = conn.createStatement();
@@ -155,8 +156,8 @@ public class SqliteTool implements Tool {
     }
 
     private String describeTable(Map<String, Object> args) {
-        String dbPath = required(args, "db_path");
-        String table  = required(args, "table");
+        String dbPath = ToolArgs.requiredParam(args, "db_path");
+        String table  = ToolArgs.requiredParam(args, "table");
 
         try (Connection conn = connect(dbPath);
              Statement  stmt = conn.createStatement();
@@ -228,12 +229,6 @@ public class SqliteTool implements Tool {
 
     private Connection connect(String path) throws SQLException {
         return DriverManager.getConnection("jdbc:sqlite:" + path);
-    }
-
-    private String required(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        if (v == null) throw new IllegalArgumentException("Falta el parámetro '" + key + "'");
-        return v.toString();
     }
 
     private String quoteName(String name) {

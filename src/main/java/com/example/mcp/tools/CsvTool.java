@@ -1,6 +1,7 @@
 package com.example.mcp.tools;
 
 import com.example.mcp.Tool;
+import com.example.mcp.ToolArgs;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -58,7 +59,7 @@ public class CsvTool implements Tool {
 
     @Override
     public String execute(Map<String, Object> args) {
-        String action = req(args, "action");
+        String action = ToolArgs.requiredStr(args, "action");
         return switch (action) {
             case "read"   -> read(args);
             case "filter" -> filter(args);
@@ -72,8 +73,8 @@ public class CsvTool implements Tool {
     // -------------------------------------------------------------------------
 
     private String read(Map<String, Object> args) {
-        List<List<String>> all = parseFile(req(args, "path"), delimiter(args));
-        int maxRows = intArg(args, "max_rows", MAX_ROWS_DEFAULT);
+        List<List<String>> all = parseFile(ToolArgs.requiredStr(args, "path"), delimiter(args));
+        int maxRows = ToolArgs.intVal(args, "max_rows", MAX_ROWS_DEFAULT);
 
         boolean hasHeader = !all.isEmpty();
         List<String> header = hasHeader ? all.get(0) : List.of();
@@ -91,11 +92,11 @@ public class CsvTool implements Tool {
     }
 
     private String filter(Map<String, Object> args) {
-        String column = req(args, "column");
-        String value  = req(args, "value");
+        String column = ToolArgs.requiredStr(args, "column");
+        String value  = ToolArgs.requiredStr(args, "value");
         boolean regex = Boolean.TRUE.equals(args.get("regex"));
 
-        List<List<String>> all = parseFile(req(args, "path"), delimiter(args));
+        List<List<String>> all = parseFile(ToolArgs.requiredStr(args, "path"), delimiter(args));
         if (all.isEmpty()) throw new IllegalArgumentException("El CSV está vacío");
 
         List<String> header = all.get(0);
@@ -123,14 +124,14 @@ public class CsvTool implements Tool {
     }
 
     private String write(Map<String, Object> args) {
-        Path p = Path.of(req(args, "path"));
+        Path p = Path.of(ToolArgs.requiredStr(args, "path"));
         boolean overwrite = Boolean.TRUE.equals(args.get("overwrite"));
         if (Files.exists(p) && !overwrite)
             throw new IllegalArgumentException("El fichero ya existe: " + p +
                 ". Usa overwrite:true para reemplazarlo");
 
         char d = delimiter(args);
-        List<String> header = optList(args, "header");
+        List<String> header = ToolArgs.optStrList(args, "header");
         List<List<String>> rows = reqMatrix(args, "rows");
 
         var sb = new StringBuilder();
@@ -242,12 +243,6 @@ public class CsvTool implements Tool {
     }
 
     @SuppressWarnings("unchecked")
-    private static List<String> optList(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        return v instanceof List<?> l ? (List<String>) l : null;
-    }
-
-    @SuppressWarnings("unchecked")
     private static List<List<String>> reqMatrix(Map<String, Object> args, String key) {
         Object v = args.get(key);
         if (!(v instanceof List<?> l))
@@ -263,15 +258,4 @@ public class CsvTool implements Tool {
         return out;
     }
 
-    private static int intArg(Map<String, Object> args, String key, int def) {
-        Object v = args.get(key);
-        if (v instanceof Number n) return n.intValue();
-        return def;
-    }
-
-    private static String req(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        if (v == null) throw new IllegalArgumentException("Falta el argumento '" + key + "'");
-        return v.toString();
-    }
 }

@@ -2,6 +2,7 @@ package com.example.mcp.tools;
 
 import com.example.mcp.JsonUtil;
 import com.example.mcp.Tool;
+import com.example.mcp.ToolArgs;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -60,11 +61,11 @@ public class TemplateTool implements Tool {
 
     @Override
     public String execute(Map<String, Object> args) {
-        String action = req(args, "action");
+        String action = ToolArgs.requiredStr(args, "action");
         if (!action.equals("render"))
             throw new IllegalArgumentException("Acción desconocida: " + action + " (soportada: render)");
 
-        String template = req(args, "template");
+        String template = ToolArgs.requiredStr(args, "template");
         Object root = parseData(args);
         List<Node> nodes = parseTemplate(template);
         return render(nodes, new Context(root));
@@ -283,9 +284,4 @@ public class TemplateTool implements Tool {
         }
     }
 
-    private static String req(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        if (v == null) throw new IllegalArgumentException("Falta el argumento '" + key + "'");
-        return v.toString();
-    }
 }

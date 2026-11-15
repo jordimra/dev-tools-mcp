@@ -2,6 +2,7 @@ package com.example.mcp.tools;
 
 import com.example.mcp.ExternalProcess;
 import com.example.mcp.Tool;
+import com.example.mcp.ToolArgs;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -65,7 +66,7 @@ public class GitTool implements Tool {
 
     @Override
     public String execute(Map<String, Object> args) {
-        String action = req(args, "action");
+        String action = ToolArgs.requiredStr(args, "action");
         return switch (action) {
             case "log"    -> log(args);
             case "blame"  -> blame(args);
@@ -82,7 +83,7 @@ public class GitTool implements Tool {
     // -------------------------------------------------------------------------
 
     private String log(Map<String, Object> args) {
-        int n = clampEntries(intArg(args, "max_entries", 20));
+        int n = clampEntries(ToolArgs.intVal(args, "max_entries", 20));
         // Solicita n+1 para detectar si el historial es más largo (aviso de límite).
         var r = git(List.of("log", "-n", String.valueOf(n + 1), "--date=short",
             "--pretty=format:%h%x1f%an%x1f%ad%x1f%s"), args);
@@ -106,8 +107,8 @@ public class GitTool implements Tool {
     }
 
     private String blame(Map<String, Object> args) {
-        String file = req(args, "file");
-        int n = clampEntries(intArg(args, "max_entries", 20));
+        String file = ToolArgs.requiredStr(args, "file");
+        int n = clampEntries(ToolArgs.intVal(args, "max_entries", 20));
         var r = git(List.of("blame", "-L", "1-" + (n + 1), "--", file), args);
         var lines = new ArrayList<String>();
         for (String l : r.stdout().split("\n", -1)) if (!l.isBlank()) lines.add(l.strip());
@@ -122,7 +123,7 @@ public class GitTool implements Tool {
     }
 
     private String diff(Map<String, Object> args) {
-        List<String> cmd = boolArg(args, "staged")
+        List<String> cmd = ToolArgs.boolVal(args, "staged")
             ? List.of("diff", "--cached")
             : List.of("diff");
         var r = git(cmd, args);
@@ -143,12 +144,12 @@ public class GitTool implements Tool {
                 yield out.isEmpty() ? "Sin ramas" : out;
             }
             case "create" -> {
-                String name = req(args, "name");
+                String name = ToolArgs.requiredStr(args, "name");
                 git(List.of("branch", name), args);
                 yield "Rama creada: " + name;
             }
             case "switch" -> {
-                String name = req(args, "name");
+                String name = ToolArgs.requiredStr(args, "name");
                 git(List.of("switch", name), args);
                 yield "Rama activa: " + name;
             }
@@ -166,7 +167,7 @@ public class GitTool implements Tool {
             }
             case "push" -> {
                 var cmd = new ArrayList<String>(List.of("stash", "push"));
-                if (opt(args, "message") != null) cmd.addAll(List.of("-m", req(args, "message")));
+                if (ToolArgs.optStr(args, "message") != null) cmd.addAll(List.of("-m", ToolArgs.requiredStr(args, "message")));
                 git(cmd, args);
                 yield "Stash creado";
             }
@@ -197,7 +198,7 @@ public class GitTool implements Tool {
 
     /** Ejecuta un comando git contra el repo indicado (o el del servidor). */
     private ExternalProcess.Result git(List<String> cmd, Map<String, Object> args) {
-        String repo = opt(args, "path");
+        String repo = ToolArgs.optStr(args, "path");
         var argv = new ArrayList<String>(List.of("git"));
         if (repo != null) argv.addAll(List.of("-C", repo));
         argv.addAll(cmd);
@@ -242,30 +243,11 @@ public class GitTool implements Tool {
     }
 
     private static String subArg(Map<String, Object> args, String tool, List<String> allowed) {
-        String sub = req(args, "sub");
+        String sub = ToolArgs.requiredStr(args, "sub");
         if (!allowed.contains(sub))
             throw new IllegalArgumentException("Suboperación inválida para " + tool + ": '" + sub +
                 "'. Válidas: " + String.join("|", allowed));
         return sub;
     }
 
-    private static boolean boolArg(Map<String, Object> args, String key) {
-        return Boolean.TRUE.equals(args.get(key));
-    }
-
-    private static int intArg(Map<String, Object> args, String key, int def) {
-        Object v = args.get(key);
-        return v instanceof Number num ? num.intValue() : def;
-    }
-
-    private static String req(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        if (v == null) throw new IllegalArgumentException("Falta el argumento '" + key + "'");
-        return v.toString();
-    }
-
-    private static String opt(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        return v == null ? null : v.toString();
-    }
 }

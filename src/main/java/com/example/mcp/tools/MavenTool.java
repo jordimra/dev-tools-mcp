@@ -2,6 +2,7 @@ package com.example.mcp.tools;
 
 import com.example.mcp.ExternalProcess;
 import com.example.mcp.Tool;
+import com.example.mcp.ToolArgs;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -66,7 +67,7 @@ public class MavenTool implements Tool {
 
     @Override
     public String execute(Map<String, Object> args) {
-        String action = req(args, "action");
+        String action = ToolArgs.requiredStr(args, "action");
         return switch (action) {
             case "run"  -> run(args);
             case "pom"  -> pom(args);
@@ -80,8 +81,8 @@ public class MavenTool implements Tool {
     // -------------------------------------------------------------------------
 
     private String run(Map<String, Object> args) {
-        String goal = req(args, "goal");
-        String project = opt(args, "path");
+        String goal = ToolArgs.requiredStr(args, "goal");
+        String project = ToolArgs.optStr(args, "path");
         if (project != null) {
             Path p = Path.of(project);
             if (!Files.isDirectory(p)) throw new IllegalArgumentException("No existe el proyecto: " + p);
@@ -114,7 +115,7 @@ public class MavenTool implements Tool {
     }
 
     private String pom(Map<String, Object> args) {
-        String project = opt(args, "path");
+        String project = ToolArgs.optStr(args, "path");
         Path dir = Path.of(project == null ? System.getProperty("user.dir") : project);
         Path pomPath = dir.resolve("pom.xml");
         if (!Files.exists(pomPath))
@@ -183,12 +184,12 @@ public class MavenTool implements Tool {
     }
 
     private String deps(Map<String, Object> args) {
-        String artifactId = req(args, "artifactId");
-        String groupId = opt(args, "groupId");
-        String version = opt(args, "version");
-        Path repo = Path.of(opt(args, "repo") == null
+        String artifactId = ToolArgs.requiredStr(args, "artifactId");
+        String groupId = ToolArgs.optStr(args, "groupId");
+        String version = ToolArgs.optStr(args, "version");
+        Path repo = Path.of(ToolArgs.optStr(args, "repo") == null
             ? System.getProperty("user.home") + "/.m2/repository"
-            : opt(args, "repo"));
+            : ToolArgs.optStr(args, "repo"));
         if (!Files.isDirectory(repo))
             throw new IllegalArgumentException("No existe el repositorio local Maven: " + repo);
 
@@ -318,14 +319,4 @@ public class MavenTool implements Tool {
         return sb.toString();
     }
 
-    private static String req(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        if (v == null) throw new IllegalArgumentException("Falta el argumento '" + key + "'");
-        return v.toString();
-    }
-
-    private static String opt(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        return v == null ? null : v.toString();
-    }
 }

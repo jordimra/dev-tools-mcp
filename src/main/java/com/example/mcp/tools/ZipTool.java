@@ -1,6 +1,7 @@
 package com.example.mcp.tools;
 
 import com.example.mcp.Tool;
+import com.example.mcp.ToolArgs;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -62,7 +63,7 @@ public class ZipTool implements Tool {
 
     @Override
     public String execute(Map<String, Object> args) {
-        String action = req(args, "action");
+        String action = ToolArgs.requiredStr(args, "action");
         return switch (action) {
             case "create"  -> create(args);
             case "list"    -> list(args);
@@ -76,10 +77,10 @@ public class ZipTool implements Tool {
     // -------------------------------------------------------------------------
 
     private String create(Map<String, Object> args) {
-        Path src = Path.of(req(args, "path"));
+        Path src = Path.of(ToolArgs.requiredStr(args, "path"));
         if (!Files.exists(src)) throw new IllegalArgumentException("No existe: " + src);
-        Path dest = Path.of(req(args, "dest"));
-        if (Files.exists(dest) && !boolArg(args, "overwrite"))
+        Path dest = Path.of(ToolArgs.requiredStr(args, "dest"));
+        if (Files.exists(dest) && !ToolArgs.boolVal(args, "overwrite"))
             throw new IllegalArgumentException("El archivo ya existe: " + dest +
                 ". Usa overwrite:true para reemplazarlo");
 
@@ -115,7 +116,7 @@ public class ZipTool implements Tool {
     }
 
     private String list(Map<String, Object> args) {
-        Path p = Path.of(req(args, "path"));
+        Path p = Path.of(ToolArgs.requiredStr(args, "path"));
         if (!Files.exists(p)) throw new IllegalArgumentException("No existe: " + p);
 
         var rows = new ArrayList<List<String>>();
@@ -146,12 +147,12 @@ public class ZipTool implements Tool {
     }
 
     private String extract(Map<String, Object> args) {
-        Path zip = Path.of(req(args, "path"));
+        Path zip = Path.of(ToolArgs.requiredStr(args, "path"));
         if (!Files.exists(zip)) throw new IllegalArgumentException("No existe: " + zip);
-        Path dest = Path.of(req(args, "dest")).toAbsolutePath().normalize();
+        Path dest = Path.of(ToolArgs.requiredStr(args, "dest")).toAbsolutePath().normalize();
         if (Files.exists(dest) && !Files.isDirectory(dest))
             throw new IllegalArgumentException("El destino no es un directorio: " + dest);
-        String only = opt(args, "entry");
+        String only = ToolArgs.optStr(args, "entry");
 
         try (ZipFile zf = new ZipFile(zip.toFile())) {
             // Fase 1: seleccionar y validar entradas ANTES de escribir nada (zip-slip).
@@ -171,7 +172,7 @@ public class ZipTool implements Tool {
                     ? "El ZIP no contiene entradas"
                     : "La entrada no existe en el ZIP: " + only);
 
-            if (!boolArg(args, "overwrite"))
+            if (!ToolArgs.boolVal(args, "overwrite"))
                 for (ZipEntry ze : targets) {
                     if (!ze.isDirectory() && Files.exists(dest.resolve(ze.getName())))
                         throw new IllegalArgumentException("Ya existe: " + dest.resolve(ze.getName())
@@ -230,18 +231,4 @@ public class ZipTool implements Tool {
         return sb.toString().stripTrailing() + "\n";
     }
 
-    private static boolean boolArg(Map<String, Object> args, String key) {
-        return Boolean.TRUE.equals(args.get(key));
-    }
-
-    private static String req(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        if (v == null) throw new IllegalArgumentException("Falta el argumento '" + key + "'");
-        return v.toString();
-    }
-
-    private static String opt(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        return v == null ? null : v.toString();
-    }
 }

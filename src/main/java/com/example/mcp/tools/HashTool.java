@@ -1,6 +1,7 @@
 package com.example.mcp.tools;
 
 import com.example.mcp.Tool;
+import com.example.mcp.ToolArgs;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -55,7 +56,7 @@ public class HashTool implements Tool {
 
     @Override
     public String execute(Map<String, Object> args) {
-        String action = req(args, "action");
+        String action = ToolArgs.requiredStr(args, "action");
         return switch (action) {
             case "hash" -> hash(args);
             case "hmac" -> hmac(args);
@@ -68,7 +69,7 @@ public class HashTool implements Tool {
     // -------------------------------------------------------------------------
 
     private String hash(Map<String, Object> args) {
-        String algo = normalize(req(args, "algorithm"), DIGESTS, "MD5, SHA-1, SHA-256");
+        String algo = normalize(ToolArgs.requiredStr(args, "algorithm"), DIGESTS, "MD5, SHA-1, SHA-256");
         try {
             MessageDigest md = MessageDigest.getInstance(algo);
             updateFromInput(args, md::update);
@@ -79,8 +80,8 @@ public class HashTool implements Tool {
     }
 
     private String hmac(Map<String, Object> args) {
-        String algo = normalize(req(args, "algorithm"), MACS, "HmacSHA1, HmacSHA256, HmacSHA512");
-        String key  = req(args, "key");
+        String algo = normalize(ToolArgs.requiredStr(args, "algorithm"), MACS, "HmacSHA1, HmacSHA256, HmacSHA512");
+        String key  = ToolArgs.requiredStr(args, "key");
 
         Mac mac;
         try {
@@ -105,7 +106,7 @@ public class HashTool implements Tool {
     /** Aplica texto o fichero (streaming) al digest/Mac indicado. */
     private static void updateFromInput(Map<String, Object> args, Updater sink) {
         if (args.get("path") != null) {
-            Path p = Path.of(req(args, "path"));
+            Path p = Path.of(ToolArgs.requiredStr(args, "path"));
             if (!Files.exists(p)) throw new IllegalArgumentException("El fichero no existe: " + p);
             try (InputStream in = Files.newInputStream(p)) {
                 byte[] buf = new byte[8192];
@@ -116,7 +117,7 @@ public class HashTool implements Tool {
             }
             return;
         }
-        byte[] data = req(args, "text").getBytes(StandardCharsets.UTF_8);
+        byte[] data = ToolArgs.requiredStr(args, "text").getBytes(StandardCharsets.UTF_8);
         sink.update(data, 0, data.length);
     }
 
@@ -146,9 +147,4 @@ public class HashTool implements Tool {
         return sb.toString();
     }
 
-    private static String req(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        if (v == null) throw new IllegalArgumentException("Falta el argumento '" + key + "'");
-        return v.toString();
-    }
 }

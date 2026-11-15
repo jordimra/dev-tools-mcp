@@ -2,6 +2,7 @@ package com.example.mcp.tools;
 
 import com.example.mcp.ExternalProcess;
 import com.example.mcp.Tool;
+import com.example.mcp.ToolArgs;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -52,7 +53,7 @@ public class ProcessTool implements Tool {
 
     @Override
     public String execute(Map<String, Object> args) {
-        String action = req(args, "action");
+        String action = ToolArgs.requiredStr(args, "action");
         return switch (action) {
             case "list"  -> list(args);
             case "kill"  -> kill(args);
@@ -66,7 +67,7 @@ public class ProcessTool implements Tool {
     // -------------------------------------------------------------------------
 
     private String list(Map<String, Object> args) {
-        String filter = opt(args, "name");
+        String filter = ToolArgs.optStr(args, "name");
         var r = run(List.of("tasklist", "/FO", "CSV", "/NH"), "tasklist");
 
         var rows = new ArrayList<String[]>();
@@ -93,7 +94,7 @@ public class ProcessTool implements Tool {
 
     private String kill(Map<String, Object> args) {
         Integer pid = intOrNull(args, "pid");
-        String name = opt(args, "name");
+        String name = ToolArgs.optStr(args, "name");
         if (pid == null && name == null)
             throw new IllegalArgumentException("Indica 'pid' o 'name' para terminar el proceso");
         if (pid != null && name != null)
@@ -262,14 +263,4 @@ public class ProcessTool implements Tool {
         }
     }
 
-    private static String req(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        if (v == null) throw new IllegalArgumentException("Falta el argumento '" + key + "'");
-        return v.toString();
-    }
-
-    private static String opt(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        return v == null ? null : v.toString();
-    }
 }

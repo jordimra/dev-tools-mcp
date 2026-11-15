@@ -1,6 +1,7 @@
 package com.example.mcp.tools;
 
 import com.example.mcp.Tool;
+import com.example.mcp.ToolArgs;
 
 import java.io.IOException;
 import java.io.StringReader;
@@ -81,7 +82,7 @@ public class XmlTool implements Tool {
 
     @Override
     public String execute(Map<String, Object> args) {
-        String action = req(args, "action");
+        String action = ToolArgs.requiredStr(args, "action");
         return switch (action) {
             case "parse"    -> formatXml(args);
             case "format"   -> formatXml(args);
@@ -112,7 +113,7 @@ public class XmlTool implements Tool {
     }
 
     private String xpath(Map<String, Object> args) {
-        String expr = req(args, "expr");
+        String expr = ToolArgs.requiredStr(args, "expr");
         Document doc = parseDocument(source(args));
 
         XPath xpath = XPathFactory.newInstance().newXPath();
@@ -144,7 +145,7 @@ public class XmlTool implements Tool {
 
     private String validate(Map<String, Object> args) {
         String xmlText = source(args);
-        Path xsdPath = Path.of(req(args, "xsd"));
+        Path xsdPath = Path.of(ToolArgs.requiredStr(args, "xsd"));
         if (!Files.exists(xsdPath))
             throw new IllegalArgumentException("El esquema XSD no existe: " + xsdPath);
 
@@ -196,7 +197,7 @@ public class XmlTool implements Tool {
 
     private String source(Map<String, Object> args) {
         if (args.get("path") != null) {
-            Path p = Path.of(req(args, "path"));
+            Path p = Path.of(ToolArgs.requiredStr(args, "path"));
             if (!Files.exists(p)) throw new IllegalArgumentException("El fichero XML no existe: " + p);
             try {
                 return Files.readString(p, StandardCharsets.UTF_8);
@@ -204,7 +205,7 @@ public class XmlTool implements Tool {
                 throw new IllegalArgumentException("No se pudo leer " + p + ": " + e.getMessage());
             }
         }
-        return req(args, "xml");
+        return ToolArgs.requiredStr(args, "xml");
     }
 
     private Document parseDocument(String xmlText) {
@@ -255,9 +256,4 @@ public class XmlTool implements Tool {
             "\n\n(salida truncada a " + MAX_OUTPUT + " caracteres — límite alcanzado)";
     }
 
-    private static String req(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        if (v == null) throw new IllegalArgumentException("Falta el argumento '" + key + "'");
-        return v.toString();
-    }
 }

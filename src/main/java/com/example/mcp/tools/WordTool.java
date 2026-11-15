@@ -1,6 +1,7 @@
 package com.example.mcp.tools;
 
 import com.example.mcp.Tool;
+import com.example.mcp.ToolArgs;
 
 import org.apache.poi.xwpf.usermodel.*;
 import org.apache.poi.xwpf.extractor.XWPFWordExtractor;
@@ -133,8 +134,8 @@ public class WordTool implements Tool {
 
     @Override
     public String execute(Map<String, Object> args) {
-        String action = req(args, "action");
-        String path   = req(args, "path");
+        String action = ToolArgs.requiredParam(args, "action");
+        String path   = ToolArgs.requiredParam(args, "path");
 
         File file = new File(path);
 
@@ -401,7 +402,7 @@ public class WordTool implements Tool {
     // =========================================================================
 
     private String searchDocx(File file, Map<String, Object> args) {
-        String patternStr = req(args, "pattern");
+        String patternStr = ToolArgs.requiredParam(args, "pattern");
         boolean useRegex  = bool(args, "regex", false);
         Pattern compiled  = compilePattern(patternStr, useRegex);
 
@@ -446,7 +447,7 @@ public class WordTool implements Tool {
     }
 
     private String searchDoc(File file, Map<String, Object> args) {
-        String patternStr = req(args, "pattern");
+        String patternStr = ToolArgs.requiredParam(args, "pattern");
         boolean useRegex  = bool(args, "regex", false);
         Pattern compiled  = compilePattern(patternStr, useRegex);
 
@@ -487,8 +488,8 @@ public class WordTool implements Tool {
     // =========================================================================
 
     private String replaceTextDocx(File file, Map<String, Object> args) {
-        String oldText = req(args, "old_text");
-        String newText = req(args, "new_text");
+        String oldText = ToolArgs.requiredParam(args, "old_text");
+        String newText = ToolArgs.requiredParam(args, "new_text");
 
         try (XWPFDocument doc = openDocx(file)) {
             int replacements = 0;
@@ -709,12 +710,6 @@ public class WordTool implements Tool {
         if (bytes < 1024)         return bytes + " B";
         if (bytes < 1024L * 1024) return String.format("%.1f KB", bytes / 1024.0);
         return String.format("%.1f MB", bytes / (1024.0 * 1024));
-    }
-
-    private String req(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        if (v == null) throw new IllegalArgumentException("Falta el parámetro '" + key + "'");
-        return v.toString();
     }
 
     private int num(Map<String, Object> args, String key, int def) {

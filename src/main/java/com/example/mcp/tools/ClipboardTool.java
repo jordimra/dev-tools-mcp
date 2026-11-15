@@ -2,6 +2,7 @@ package com.example.mcp.tools;
 
 import com.example.mcp.ExternalProcess;
 import com.example.mcp.Tool;
+import com.example.mcp.ToolArgs;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -53,7 +54,7 @@ public class ClipboardTool implements Tool {
 
     @Override
     public String execute(Map<String, Object> args) {
-        String action = req(args, "action");
+        String action = ToolArgs.requiredStr(args, "action");
         return switch (action) {
             case "get" -> get();
             case "set" -> set(args);
@@ -86,7 +87,7 @@ public class ClipboardTool implements Tool {
 
     private String set(Map<String, Object> args) {
         checkOs();
-        String text = req(args, "text");
+        String text = ToolArgs.requiredStr(args, "text");
         Path tmp = createTemp();
         try {
             Files.writeString(tmp, text, StandardCharsets.UTF_8);
@@ -157,9 +158,4 @@ public class ClipboardTool implements Tool {
             + " caracteres omitidos — límite de " + max + " alcanzado]";
     }
 
-    private static String req(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        if (v == null) throw new IllegalArgumentException("Falta el argumento '" + key + "'");
-        return v.toString();
-    }
 }

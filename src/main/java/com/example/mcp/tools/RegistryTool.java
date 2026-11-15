@@ -2,6 +2,7 @@ package com.example.mcp.tools;
 
 import com.example.mcp.ExternalProcess;
 import com.example.mcp.Tool;
+import com.example.mcp.ToolArgs;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -57,7 +58,7 @@ public class RegistryTool implements Tool {
 
     @Override
     public String execute(Map<String, Object> args) {
-        String action = req(args, "action");
+        String action = ToolArgs.requiredStr(args, "action");
         return switch (action) {
             case "list" -> list(args);
             case "get"  -> get(args);
@@ -72,7 +73,7 @@ public class RegistryTool implements Tool {
 
     private String list(Map<String, Object> args) {
         checkOs();
-        String path = req(args, "path");
+        String path = ToolArgs.requiredStr(args, "path");
         var r = regQuery(List.of(path));
 
         var subkeys = new ArrayList<String>();
@@ -125,8 +126,8 @@ public class RegistryTool implements Tool {
 
     private String get(Map<String, Object> args) {
         checkOs();
-        String path = req(args, "path");
-        String name = req(args, "name");
+        String path = ToolArgs.requiredStr(args, "path");
+        String name = ToolArgs.requiredStr(args, "name");
         var r = regQuery(List.of(path, "/v", name));
 
         if (!r.success())
@@ -188,9 +189,4 @@ public class RegistryTool implements Tool {
         return s.lines().findFirst().orElse(s.strip());
     }
 
-    private static String req(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        if (v == null) throw new IllegalArgumentException("Falta el argumento '" + key + "'");
-        return v.toString();
-    }
 }

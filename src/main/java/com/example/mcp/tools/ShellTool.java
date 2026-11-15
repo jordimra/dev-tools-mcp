@@ -1,6 +1,7 @@
 package com.example.mcp.tools;
 
 import com.example.mcp.Tool;
+import com.example.mcp.ToolArgs;
 
 import java.io.*;
 import java.nio.charset.*;
@@ -66,8 +67,8 @@ public class ShellTool implements Tool {
     @Override
     @SuppressWarnings("unchecked")
     public String execute(Map<String, Object> args) {
-        String action  = req(args, "action");
-        String command = req(args, "command");
+        String action  = ToolArgs.requiredParam(args, "action");
+        String command = ToolArgs.requiredParam(args, "command");
         int timeout    = Math.min(num(args, "timeout", DEFAULT_TIMEOUT_SEC), MAX_TIMEOUT_SEC);
         boolean merge  = bool(args, "merge_stderr", true);
         String workDir = (String) args.get("working_dir");
@@ -203,12 +204,6 @@ public class ShellTool implements Tool {
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
-
-    private String req(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        if (v == null) throw new IllegalArgumentException("Falta el parámetro '" + key + "'");
-        return v.toString();
-    }
 
     private boolean bool(Map<String, Object> args, String key, boolean def) {
         Object v = args.get(key);

@@ -1,6 +1,7 @@
 package com.example.mcp.tools;
 
 import com.example.mcp.Tool;
+import com.example.mcp.ToolArgs;
 import com.example.mcp.browser.BrowserSession;
 import com.example.mcp.browser.DriverHandle;
 import com.example.mcp.browser.DriverProcess;
@@ -133,7 +134,7 @@ public class BrowserTool implements Tool {
 
     @Override
     public String execute(Map<String, Object> args) {
-        String action = req(args, "action");
+        String action = ToolArgs.requiredStr(args, "action");
         return switch (action) {
             case "start"   -> start(args);
             case "close"   -> close(args);
@@ -168,10 +169,10 @@ public class BrowserTool implements Tool {
     // -------------------------------------------------------------------------
 
     private String start(Map<String, Object> args) {
-        String browser = req(args, "browser");
+        String browser = ToolArgs.requiredStr(args, "browser");
         boolean headless = boolArg(args, "headless", true);
         int timeoutS = timeoutSecondsArg(args);
-        String driverPath = opt(args, "driver_path");
+        String driverPath = ToolArgs.optStr(args, "driver_path");
 
         // Reposición: si ya hay sesión de ese navegador, se cierra primero (DEC-B2).
         BrowserSession previa = sessions.remove(browser);
@@ -209,7 +210,7 @@ public class BrowserTool implements Tool {
     }
 
     private String close(Map<String, Object> args) {
-        String browser = req(args, "browser");
+        String browser = ToolArgs.requiredStr(args, "browser");
         BrowserSession s = sessions.remove(browser);
         if (s == null)
             throw new IllegalArgumentException("No hay sesión activa de " + browser);
@@ -242,8 +243,8 @@ public class BrowserTool implements Tool {
 
     /** open: valida la URL, navega y responde con URL y título resultantes. */
     private String open(Map<String, Object> args) {
-        String browser = req(args, "browser");
-        String url = req(args, "url");
+        String browser = ToolArgs.requiredStr(args, "browser");
+        String url = ToolArgs.requiredStr(args, "url");
         validateUrl(url);
         return withSession(browser, s -> {
             s.client().navigateUrl(s.id(), url);
@@ -254,7 +255,7 @@ public class BrowserTool implements Tool {
 
     /** back/forward/refresh: navega y responde con URL y título resultantes. */
     private String nav(Map<String, Object> args, String accion) {
-        String browser = req(args, "browser");
+        String browser = ToolArgs.requiredStr(args, "browser");
         return withSession(browser, s -> {
             switch (accion) {
                 case "back"    -> s.client().navigateBack(s.id());
@@ -268,13 +269,13 @@ public class BrowserTool implements Tool {
 
     /** url: URL de la página actual. */
     private String url(Map<String, Object> args) {
-        String browser = req(args, "browser");
+        String browser = ToolArgs.requiredStr(args, "browser");
         return withSession(browser, s -> s.client().getUrl(s.id()));
     }
 
     /** title: título de la página actual. */
     private String title(Map<String, Object> args) {
-        String browser = req(args, "browser");
+        String browser = ToolArgs.requiredStr(args, "browser");
         return withSession(browser, s -> s.client().getTitle(s.id()));
     }
 
@@ -292,8 +293,8 @@ public class BrowserTool implements Tool {
 
     /** find: hasta `limit` coincidencias con referencia, tag y texto (≤100 chars). */
     private String find(Map<String, Object> args) {
-        String browser = req(args, "browser");
-        String selector = req(args, "selector");
+        String browser = ToolArgs.requiredStr(args, "browser");
+        String selector = ToolArgs.requiredStr(args, "selector");
         String using = usingArg(args);
         int limit = findLimit(args);
         return withSession(browser, s -> {
@@ -325,8 +326,8 @@ public class BrowserTool implements Tool {
 
     /** click: pulsa el primer elemento que coincide. */
     private String click(Map<String, Object> args) {
-        String browser = req(args, "browser");
-        String selector = req(args, "selector");
+        String browser = ToolArgs.requiredStr(args, "browser");
+        String selector = ToolArgs.requiredStr(args, "selector");
         String using = usingArg(args);
         return withSession(browser, s -> {
             String el = firstElement(s, using, selector);
@@ -337,9 +338,9 @@ public class BrowserTool implements Tool {
 
     /** fill: limpia el primer elemento que coincide y escribe `text`. */
     private String fill(Map<String, Object> args) {
-        String browser = req(args, "browser");
-        String selector = req(args, "selector");
-        String text = req(args, "text");
+        String browser = ToolArgs.requiredStr(args, "browser");
+        String selector = ToolArgs.requiredStr(args, "selector");
+        String text = ToolArgs.requiredStr(args, "text");
         String using = usingArg(args);
         return withSession(browser, s -> {
             String el = firstElement(s, using, selector);
@@ -351,8 +352,8 @@ public class BrowserTool implements Tool {
 
     /** text: texto visible del primer elemento, acotado a 10 000 caracteres. */
     private String text(Map<String, Object> args) {
-        String browser = req(args, "browser");
-        String selector = req(args, "selector");
+        String browser = ToolArgs.requiredStr(args, "browser");
+        String selector = ToolArgs.requiredStr(args, "selector");
         String using = usingArg(args);
         return withSession(browser, s -> {
             String el = firstElement(s, using, selector);
@@ -366,9 +367,9 @@ public class BrowserTool implements Tool {
 
     /** attribute: valor del atributo `name` del primer elemento (o su ausencia). */
     private String attribute(Map<String, Object> args) {
-        String browser = req(args, "browser");
-        String selector = req(args, "selector");
-        String name = req(args, "name");
+        String browser = ToolArgs.requiredStr(args, "browser");
+        String selector = ToolArgs.requiredStr(args, "selector");
+        String name = ToolArgs.requiredStr(args, "name");
         String using = usingArg(args);
         return withSession(browser, s -> {
             String el = firstElement(s, using, selector);
@@ -390,7 +391,7 @@ public class BrowserTool implements Tool {
 
     /** Tipo de selector: CSS por defecto o XPath (spec «Búsqueda de elementos»). */
     private static String usingArg(Map<String, Object> args) {
-        String u = opt(args, "using");
+        String u = ToolArgs.optStr(args, "using");
         if (u == null || u.isBlank()) return "css selector";
         return switch (u.strip()) {
             case "css selector", "css" -> "css selector";
@@ -402,7 +403,7 @@ public class BrowserTool implements Tool {
 
     /** Límite de coincidencias de find: defecto 10, tope 50 (spec seguridad-y-limites). */
     private static int findLimit(Map<String, Object> args) {
-        int l = intArg(args, "limit", FIND_DEFAULT_LIMIT);
+        int l = ToolArgs.intVal(args, "limit", FIND_DEFAULT_LIMIT);
         if (l < 1)
             throw new IllegalArgumentException("limit debe ser ≥ 1");
         return Math.min(l, FIND_MAX_LIMIT);
@@ -414,7 +415,7 @@ public class BrowserTool implements Tool {
 
     /** source: HTML completo de la página, acotado a 100 000 caracteres con aviso. */
     private String source(Map<String, Object> args) {
-        String browser = req(args, "browser");
+        String browser = ToolArgs.requiredStr(args, "browser");
         return withSession(browser, s -> truncateOutput(s.client().getSource(s.id())));
     }
 
@@ -426,8 +427,8 @@ public class BrowserTool implements Tool {
      *  `return` a nivel superior (ilegal en eval), se reenvuelve como cuerpo de función
      *  y los args se reenvían con `.apply(null, arguments)` (design D2). */
     private String script(Map<String, Object> args) {
-        String browser = req(args, "browser");
-        String code = req(args, "code");
+        String browser = ToolArgs.requiredStr(args, "browser");
+        String code = ToolArgs.requiredStr(args, "code");
         List<Object> jsArgs = scriptArgs(args);
         String wrapped = "return (function(){ try { return eval(" + stringLiteral(code)
             + "); } catch (e) { if (e instanceof SyntaxError && /return/.test(e.message)) "
@@ -449,8 +450,8 @@ public class BrowserTool implements Tool {
 
     /** screenshot: guarda el PNG en `path` (o nombre por defecto) y devuelve ruta + bytes. */
     private String screenshot(Map<String, Object> args) {
-        String browser = req(args, "browser");
-        Path dest = screenshotDest(browser, opt(args, "path"));
+        String browser = ToolArgs.requiredStr(args, "browser");
+        Path dest = screenshotDest(browser, ToolArgs.optStr(args, "path"));
         return withSession(browser, s -> {
             byte[] png = s.client().screenshot(s.id());
             try {
@@ -598,7 +599,7 @@ public class BrowserTool implements Tool {
     }
 
     private static int timeoutSecondsArg(Map<String, Object> args) {
-        int t = intArg(args, "timeout_seconds", DEFAULT_TIMEOUT_S);
+        int t = ToolArgs.intVal(args, "timeout_seconds", DEFAULT_TIMEOUT_S);
         if (t < 1)
             throw new IllegalArgumentException("timeout_seconds debe ser ≥ 1");
         return Math.min(t, MAX_TIMEOUT_S);
@@ -612,19 +613,4 @@ public class BrowserTool implements Tool {
         return v instanceof Boolean b ? b : def;
     }
 
-    private static int intArg(Map<String, Object> args, String key, int def) {
-        Object v = args.get(key);
-        return v instanceof Number n ? n.intValue() : def;
-    }
-
-    private static String req(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        if (v == null) throw new IllegalArgumentException("Falta el argumento '" + key + "'");
-        return v.toString();
-    }
-
-    private static String opt(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        return v == null ? null : v.toString();
-    }
 }

@@ -1,6 +1,7 @@
 package com.example.mcp.tools;
 
 import com.example.mcp.Tool;
+import com.example.mcp.ToolArgs;
 
 import java.time.Duration;
 import java.time.LocalDate;
@@ -67,7 +68,7 @@ public class DateTimeTool implements Tool {
 
     @Override
     public String execute(Map<String, Object> args) {
-        String action = req(args, "action");
+        String action = ToolArgs.requiredStr(args, "action");
         return switch (action) {
             case "now"     -> now(args);
             case "convert" -> convert(args);
@@ -82,18 +83,18 @@ public class DateTimeTool implements Tool {
     // -------------------------------------------------------------------------
 
     private String now(Map<String, Object> args) {
-        ZoneId zone = zoneOf(opt(args, "zone"));
+        ZoneId zone = zoneOf(ToolArgs.optStr(args, "zone"));
         ZonedDateTime now = ZonedDateTime.now(zone);
-        String pattern = opt(args, "pattern");
+        String pattern = ToolArgs.optStr(args, "pattern");
         return pattern != null
             ? now.format(DateTimeFormatter.ofPattern(pattern))
             : now.format(F_ISO_OFFSET);
     }
 
     private String convert(Map<String, Object> args) {
-        String input = req(args, "input");
-        ZoneId from  = zoneOf(req(args, "from_zone"));
-        ZoneId to    = zoneOf(req(args, "to_zone"));
+        String input = ToolArgs.requiredStr(args, "input");
+        ZoneId from  = zoneOf(ToolArgs.requiredStr(args, "from_zone"));
+        ZoneId to    = zoneOf(ToolArgs.requiredStr(args, "to_zone"));
 
         ZonedDateTime src = parseToZoned(input, from);
         ZonedDateTime dst = src.withZoneSameInstant(to);
@@ -101,21 +102,21 @@ public class DateTimeTool implements Tool {
     }
 
     private String format(Map<String, Object> args) {
-        String dt      = req(args, "datetime");
-        String pattern = req(args, "pattern");
-        ZoneId zone    = zoneOf(opt(args, "zone"));
+        String dt      = ToolArgs.requiredStr(args, "datetime");
+        String pattern = ToolArgs.requiredStr(args, "pattern");
+        ZoneId zone    = zoneOf(ToolArgs.optStr(args, "zone"));
 
         ZonedDateTime z = parseToZoned(dt, zone);
         return z.format(DateTimeFormatter.ofPattern(pattern));
     }
 
     private String diff(Map<String, Object> args) {
-        String from = req(args, "from");
-        String to   = req(args, "to");
-        ZoneId zone = zoneOf(opt(args, "zone"));
+        String from = ToolArgs.requiredStr(args, "from");
+        String to   = ToolArgs.requiredStr(args, "to");
+        ZoneId zone = zoneOf(ToolArgs.optStr(args, "zone"));
 
         Duration d = Duration.between(parseToZoned(from, zone), parseToZoned(to, zone));
-        String unit = opt(args, "unit");
+        String unit = ToolArgs.optStr(args, "unit");
 
         if (unit != null) {
             long v = switch (unit.toUpperCase()) {
@@ -179,14 +180,4 @@ public class DateTimeTool implements Tool {
             "Formatos aceptados: ISO-8601 (con o sin offset), yyyy-MM-dd, yyyy-MM-dd HH:mm[:ss]");
     }
 
-    private static String req(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        if (v == null) throw new IllegalArgumentException("Falta el argumento '" + key + "'");
-        return v.toString();
-    }
-
-    private static String opt(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        return v == null ? null : v.toString();
-    }
 }

@@ -2,6 +2,7 @@ package com.example.mcp.tools;
 
 import com.example.mcp.ExternalProcess;
 import com.example.mcp.Tool;
+import com.example.mcp.ToolArgs;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -58,7 +59,7 @@ public class ServiceTool implements Tool {
 
     @Override
     public String execute(Map<String, Object> args) {
-        String action = req(args, "action");
+        String action = ToolArgs.requiredStr(args, "action");
         return switch (action) {
             case "list"  -> list(args);
             case "start" -> startStop(args, true);
@@ -74,8 +75,8 @@ public class ServiceTool implements Tool {
 
     private String list(Map<String, Object> args) {
         checkOs();
-        String nameFilter = opt(args, "name");
-        String stateFilter = opt(args, "state");
+        String nameFilter = ToolArgs.optStr(args, "name");
+        String stateFilter = ToolArgs.optStr(args, "state");
         if (stateFilter != null) {
             String norm = normalizeState(stateFilter);
             if (norm == null)
@@ -125,7 +126,7 @@ public class ServiceTool implements Tool {
 
     private String startStop(Map<String, Object> args, boolean start) {
         checkOs();
-        String name = req(args, "name");
+        String name = ToolArgs.requiredStr(args, "name");
         String verb = start ? "Start-Service" : "Stop-Service";
 
         String ps = verb + " -Name '" + psq(name) + "' -ErrorAction Stop; "
@@ -239,14 +240,4 @@ public class ServiceTool implements Tool {
         return sb.toString().stripTrailing() + "\n";
     }
 
-    private static String req(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        if (v == null) throw new IllegalArgumentException("Falta el argumento '" + key + "'");
-        return v.toString();
-    }
-
-    private static String opt(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        return v == null ? null : v.toString();
-    }
 }

@@ -2,6 +2,7 @@ package com.example.mcp.tools;
 
 import com.example.mcp.JsonUtil;
 import com.example.mcp.Tool;
+import com.example.mcp.ToolArgs;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -59,7 +60,7 @@ public class JsonTool implements Tool {
 
     @Override
     public String execute(Map<String, Object> args) {
-        String action = req(args, "action");
+        String action = ToolArgs.requiredStr(args, "action");
         return switch (action) {
             case "parse"    -> formatJson(args);
             case "format"   -> formatJson(args);
@@ -80,7 +81,7 @@ public class JsonTool implements Tool {
 
     private String jsonPath(Map<String, Object> args) {
         Object doc   = parseDoc(args);
-        String expr  = req(args, "expr");
+        String expr  = ToolArgs.requiredStr(args, "expr");
         List<Object> matches = evalPath(doc, expr);
         return truncate(pretty(matches, 0));
     }
@@ -90,7 +91,7 @@ public class JsonTool implements Tool {
 
         Map<String, Object> schema;
         try {
-            Object parsed = JsonUtil.parseObject(Files.readString(Path.of(req(args, "schema")), StandardCharsets.UTF_8));
+            Object parsed = JsonUtil.parseObject(Files.readString(Path.of(ToolArgs.requiredStr(args, "schema")), StandardCharsets.UTF_8));
             @SuppressWarnings("unchecked")
             Map<String, Object> m = (Map<String, Object>) parsed;
             schema = m;
@@ -349,14 +350,14 @@ public class JsonTool implements Tool {
     private Object parseDoc(Map<String, Object> args) {
         String text;
         if (args.get("path") != null) {
-            Path p = Path.of(req(args, "path"));
+            Path p = Path.of(ToolArgs.requiredStr(args, "path"));
             try {
                 text = Files.readString(p, StandardCharsets.UTF_8);
             } catch (IOException e) {
                 throw new IllegalArgumentException("No se pudo leer el fichero " + p + ": " + e.getMessage());
             }
         } else {
-            text = req(args, "json");
+            text = ToolArgs.requiredStr(args, "json");
         }
         try {
             return JsonUtil.parse(text);
@@ -403,9 +404,4 @@ public class JsonTool implements Tool {
             "\n\n(salida truncada a " + MAX_OUTPUT + " caracteres — límite alcanzado)";
     }
 
-    private static String req(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        if (v == null) throw new IllegalArgumentException("Falta el argumento '" + key + "'");
-        return v.toString();
-    }
 }

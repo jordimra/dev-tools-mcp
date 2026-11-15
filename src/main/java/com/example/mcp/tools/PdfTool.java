@@ -1,6 +1,7 @@
 package com.example.mcp.tools;
 
 import com.example.mcp.Tool;
+import com.example.mcp.ToolArgs;
 
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -125,8 +126,8 @@ public class PdfTool implements Tool {
 
     @Override
     public String execute(Map<String, Object> args) {
-        String action = required(args, "action");
-        String path   = required(args, "path");
+        String action = ToolArgs.requiredParam(args, "action");
+        String path   = ToolArgs.requiredParam(args, "path");
 
         File file = new File(path);
         if (!file.exists())  throw new RuntimeException("No existe el fichero: " + path);
@@ -312,7 +313,7 @@ public class PdfTool implements Tool {
     // -------------------------------------------------------------------------
 
     private String search(File file, Map<String, Object> args) {
-        String patternStr = required(args, "pattern");
+        String patternStr = ToolArgs.requiredParam(args, "pattern");
         boolean useRegex  = bool(args, "regex", false);
 
         Pattern compiled;
@@ -373,8 +374,8 @@ public class PdfTool implements Tool {
     // -------------------------------------------------------------------------
 
     private String compare(Map<String, Object> args) {
-        File fa = new File(required(args, "path"));
-        String pathB = required(args, "path_b");
+        File fa = new File(ToolArgs.requiredParam(args, "path"));
+        String pathB = ToolArgs.requiredParam(args, "path_b");
         File fb = new File(pathB);
         validateFile(fa);
         validateFile(fb);
@@ -530,12 +531,6 @@ public class PdfTool implements Tool {
                     "El PDF está protegido con contraseña y no permite extraer texto: " + file.getName());
             }
         }
-    }
-
-    private String required(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        if (v == null) throw new IllegalArgumentException("Falta el parámetro '" + key + "'");
-        return v.toString();
     }
 
     private int num(Map<String, Object> args, String key, int def) {

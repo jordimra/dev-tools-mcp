@@ -1,6 +1,7 @@
 package com.example.mcp.tools;
 
 import com.example.mcp.Tool;
+import com.example.mcp.ToolArgs;
 
 import java.io.IOException;
 import java.net.URLDecoder;
@@ -57,7 +58,7 @@ public class EncodingTool implements Tool {
 
     @Override
     public String execute(Map<String, Object> args) {
-        String action = req(args, "action");
+        String action = ToolArgs.requiredStr(args, "action");
         return switch (action) {
             case "base64"  -> base64(args);
             case "url"     -> url(args);
@@ -77,7 +78,7 @@ public class EncodingTool implements Tool {
             return truncate(Base64.getEncoder().encodeToString(inputBytes(args)));
         }
         try {
-            String decoded = new String(Base64.getDecoder().decode(req(args, "text")), StandardCharsets.UTF_8);
+            String decoded = new String(Base64.getDecoder().decode(ToolArgs.requiredStr(args, "text")), StandardCharsets.UTF_8);
             return truncate(decoded);
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException("Base64 inválido: " + e.getMessage());
@@ -85,7 +86,7 @@ public class EncodingTool implements Tool {
     }
 
     private String url(Map<String, Object> args) {
-        String text = req(args, "text");
+        String text = ToolArgs.requiredStr(args, "text");
         String op = mode(args);
         try {
             return op.equals("encode")
@@ -101,18 +102,18 @@ public class EncodingTool implements Tool {
         if (op.equals("encode")) {
             return truncate(toHex(inputBytes(args)));
         }
-        return truncate(new String(fromHex(req(args, "text")), StandardCharsets.UTF_8));
+        return truncate(new String(fromHex(ToolArgs.requiredStr(args, "text")), StandardCharsets.UTF_8));
     }
 
     private String charset(Map<String, Object> args) {
-        String fromName = req(args, "from");
-        String toName   = req(args, "to");
+        String fromName = ToolArgs.requiredStr(args, "from");
+        String toName   = ToolArgs.requiredStr(args, "to");
         Charset from = supportedCharset(fromName);
         Charset to   = supportedCharset(toName);
 
         String logical;
         if (args.get("path") != null) {
-            Path p = Path.of(req(args, "path"));
+            Path p = Path.of(ToolArgs.requiredStr(args, "path"));
             byte[] raw;
             try {
                 raw = Files.readAllBytes(p);
@@ -121,7 +122,7 @@ public class EncodingTool implements Tool {
             }
             logical = strictDecode(raw, from);
         } else {
-            logical = req(args, "text");
+            logical = ToolArgs.requiredStr(args, "text");
         }
         return truncate(logical) + "\n\n(charsets: " + fromName + " → " + toName + ")";
     }
@@ -131,7 +132,7 @@ public class EncodingTool implements Tool {
     // -------------------------------------------------------------------------
 
     private static String mode(Map<String, Object> args) {
-        String op = req(args, "op");
+        String op = ToolArgs.requiredStr(args, "op");
         if (!op.equalsIgnoreCase("encode") && !op.equalsIgnoreCase("decode"))
             throw new IllegalArgumentException("op inválido: '" + op + "'. Valores: encode, decode");
         return op.toLowerCase();
@@ -140,14 +141,14 @@ public class EncodingTool implements Tool {
     /** Entrada por texto o por fichero (bytes). */
     private static byte[] inputBytes(Map<String, Object> args) {
         if (args.get("path") != null) {
-            Path p = Path.of(req(args, "path"));
+            Path p = Path.of(ToolArgs.requiredStr(args, "path"));
             try {
                 return Files.readAllBytes(p);
             } catch (IOException e) {
                 throw new IllegalArgumentException("No se pudo leer el fichero: " + p);
             }
         }
-        return req(args, "text").getBytes(StandardCharsets.UTF_8);
+        return ToolArgs.requiredStr(args, "text").getBytes(StandardCharsets.UTF_8);
     }
 
     private static Charset supportedCharset(String name) {
@@ -193,9 +194,4 @@ public class EncodingTool implements Tool {
             "\n\n(salida truncada a " + MAX_OUTPUT + " caracteres — límite alcanzado)";
     }
 
-    private static String req(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        if (v == null) throw new IllegalArgumentException("Falta el argumento '" + key + "'");
-        return v.toString();
-    }
 }

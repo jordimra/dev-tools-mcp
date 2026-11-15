@@ -1,6 +1,7 @@
 package com.example.mcp.tools;
 
 import com.example.mcp.Tool;
+import com.example.mcp.ToolArgs;
 import java.util.*;
 
 /**
@@ -35,8 +36,7 @@ public class EchoTool implements Tool {
 
     @Override
     public String execute(Map<String, Object> arguments) {
-        Object message = arguments.get("message");
-        if (message == null) throw new IllegalArgumentException("Falta el argumento 'message'");
-        return message.toString();
+        // Wording línea base P-08: «Falta el argumento 'message'».
+        return ToolArgs.requiredStr(arguments, "message");
     }
 }

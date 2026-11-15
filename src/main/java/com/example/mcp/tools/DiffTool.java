@@ -1,6 +1,7 @@
 package com.example.mcp.tools;
 
 import com.example.mcp.Tool;
+import com.example.mcp.ToolArgs;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -64,7 +65,7 @@ public class DiffTool implements Tool {
 
     @Override
     public String execute(Map<String, Object> args) {
-        String action = req(args, "action");
+        String action = ToolArgs.requiredStr(args, "action");
         return switch (action) {
             case "compare" -> compare(args);
             case "patch"   -> patch(args);
@@ -109,13 +110,13 @@ public class DiffTool implements Tool {
         boolean changed = ops.stream().anyMatch(o -> o.type() != ' ');
         if (!changed) return "Sin diferencias: las entradas son idénticas (patch vacío)";
 
-        int context = Math.max(0, intArg(args, "context", 3));
+        int context = Math.max(0, ToolArgs.intVal(args, "context", 3));
         List<int[]> ranges = buildHunkRanges(ops, context);
 
-        String from = opt(args, "from");
-        String to   = opt(args, "to");
-        if (from == null) from = args.get("path_a") != null ? req(args, "path_a") : "a";
-        if (to   == null) to   = args.get("path_b") != null ? req(args, "path_b") : "b";
+        String from = ToolArgs.optStr(args, "from");
+        String to   = ToolArgs.optStr(args, "to");
+        if (from == null) from = args.get("path_a") != null ? ToolArgs.requiredStr(args, "path_a") : "a";
+        if (to   == null) to   = args.get("path_b") != null ? ToolArgs.requiredStr(args, "path_b") : "b";
 
         var sb = new StringBuilder();
         sb.append("--- ").append(from).append('\n');
@@ -148,9 +149,9 @@ public class DiffTool implements Tool {
     }
 
     private String apply(Map<String, Object> args) {
-        Path p = Path.of(req(args, "path"));
+        Path p = Path.of(ToolArgs.requiredStr(args, "path"));
         if (!Files.exists(p)) throw new IllegalArgumentException("No existe: " + p);
-        String patchText = req(args, "patch");
+        String patchText = ToolArgs.requiredStr(args, "patch");
         List<String> file = readLines(p);
         List<HunkParsed> hunks = parsePatch(patchText);
         if (hunks.isEmpty()) throw new IllegalArgumentException("El patch no contiene hunks aplicables");
@@ -295,19 +296,4 @@ public class DiffTool implements Tool {
         }
     }
 
-    private static int intArg(Map<String, Object> args, String key, int def) {
-        Object v = args.get(key);
-        return v instanceof Number n ? n.intValue() : def;
-    }
-
-    private static String req(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        if (v == null) throw new IllegalArgumentException("Falta el argumento '" + key + "'");
-        return v.toString();
-    }
-
-    private static String opt(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        return v == null ? null : v.toString();
-    }
 }

@@ -1,6 +1,7 @@
 package com.example.mcp.tools;
 
 import com.example.mcp.Tool;
+import com.example.mcp.ToolArgs;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -60,7 +61,7 @@ public class PropertiesTool implements Tool {
 
     @Override
     public String execute(Map<String, Object> args) {
-        String action = req(args, "action");
+        String action = ToolArgs.requiredStr(args, "action");
         return switch (action) {
             case "read"   -> read(args);
             case "set"    -> set(args);
@@ -104,10 +105,10 @@ public class PropertiesTool implements Tool {
 
     private String set(Map<String, Object> args) {
         Path p = requireExists(args);
-        String key     = req(args, "key");
+        String key     = ToolArgs.requiredStr(args, "key");
         String value   = String.valueOf(args.getOrDefault("value", ""));
         String format  = formatOf(args, p);
-        String section = opt(args, "section");
+        String section = ToolArgs.optStr(args, "section");
         checkSection(format, section);
 
         List<String> lines = new ArrayList<>(readLines(p));
@@ -131,9 +132,9 @@ public class PropertiesTool implements Tool {
 
     private String delete(Map<String, Object> args) {
         Path p = requireExists(args);
-        String key     = req(args, "key");
+        String key     = ToolArgs.requiredStr(args, "key");
         String format  = formatOf(args, p);
-        String section = opt(args, "section");
+        String section = ToolArgs.optStr(args, "section");
         checkSection(format, section);
 
         List<String> lines = readLines(p);
@@ -316,7 +317,7 @@ public class PropertiesTool implements Tool {
     // -------------------------------------------------------------------------
 
     private static Path requireExists(Map<String, Object> args) {
-        Path p = Path.of(req(args, "path"));
+        Path p = Path.of(ToolArgs.requiredStr(args, "path"));
         if (!Files.exists(p)) throw new IllegalArgumentException("No existe: " + p);
         return p;
     }
@@ -359,14 +360,4 @@ public class PropertiesTool implements Tool {
         return sb.toString().stripTrailing() + "\n";
     }
 
-    private static String req(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        if (v == null) throw new IllegalArgumentException("Falta el argumento '" + key + "'");
-        return v.toString();
-    }
-
-    private static String opt(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        return v == null ? null : v.toString();
-    }
 }

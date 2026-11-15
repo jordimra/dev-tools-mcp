@@ -1,6 +1,7 @@
 package com.example.mcp.tools;
 
 import com.example.mcp.Tool;
+import com.example.mcp.ToolArgs;
 
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.ss.util.CellRangeAddress;
@@ -128,8 +129,8 @@ public class ExcelTool implements Tool {
 
     @Override
     public String execute(Map<String, Object> args) {
-        String action = req(args, "action");
-        String path   = req(args, "path");
+        String action = ToolArgs.requiredParam(args, "action");
+        String path   = ToolArgs.requiredParam(args, "path");
 
         File file = new File(path);
         String name = file.getName().toLowerCase();
@@ -222,7 +223,7 @@ public class ExcelTool implements Tool {
     // -------------------------------------------------------------------------
 
     private String readRange(File file, Map<String, Object> args) {
-        String rangeStr = req(args, "range");
+        String rangeStr = ToolArgs.requiredParam(args, "range");
         boolean showFormulas = bool(args, "include_formulas", false);
 
         try (Workbook wb = openWorkbook(file)) {
@@ -254,7 +255,7 @@ public class ExcelTool implements Tool {
     // -------------------------------------------------------------------------
 
     private String cellInfo(File file, Map<String, Object> args) {
-        String cellRef = req(args, "cell");
+        String cellRef = ToolArgs.requiredParam(args, "cell");
 
         try (Workbook wb = openWorkbook(file)) {
             Sheet sheet = resolveSheet(wb, args);
@@ -318,8 +319,8 @@ public class ExcelTool implements Tool {
     // -------------------------------------------------------------------------
 
     private String writeCell(File file, Map<String, Object> args) {
-        String cellRef = req(args, "cell");
-        String value   = req(args, "value");
+        String cellRef = ToolArgs.requiredParam(args, "cell");
+        String value   = ToolArgs.requiredParam(args, "value");
 
         try (Workbook wb = openWorkbook(file)) {
             Sheet sheet = resolveSheet(wb, args);
@@ -347,7 +348,7 @@ public class ExcelTool implements Tool {
 
     @SuppressWarnings("unchecked")
     private String writeRange(File file, Map<String, Object> args) {
-        String rangeStr = req(args, "range");
+        String rangeStr = ToolArgs.requiredParam(args, "range");
         Object rawValues = args.get("values");
         if (rawValues == null)
             throw new IllegalArgumentException("Falta el parámetro 'values' (matriz fila×columna)");
@@ -483,7 +484,7 @@ public class ExcelTool implements Tool {
     // -------------------------------------------------------------------------
 
     private String find(File file, Map<String, Object> args) {
-        String pattern = req(args, "pattern").toLowerCase();
+        String pattern = ToolArgs.requiredParam(args, "pattern").toLowerCase();
 
         try (Workbook wb = openWorkbook(file)) {
             List<String> hits = new ArrayList<>();
@@ -773,12 +774,6 @@ public class ExcelTool implements Tool {
     // -------------------------------------------------------------------------
     // Helpers de parámetros
     // -------------------------------------------------------------------------
-
-    private String req(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        if (v == null) throw new IllegalArgumentException("Falta el parámetro '" + key + "'");
-        return v.toString();
-    }
 
     private int num(Map<String, Object> args, String key, int def) {
         Object v = args.get(key);
