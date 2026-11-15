@@ -1,5 +1,6 @@
 package com.example.mcp.tools;
 
+import com.example.mcp.ExternalProcess;
 import com.example.mcp.Tool;
 
 import org.apache.pdfbox.Loader;
@@ -11,8 +12,8 @@ import org.apache.pdfbox.rendering.PDFRenderer;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -52,6 +53,28 @@ public class OcrTool implements Tool {
         "png", "jpg", "jpeg", "bmp", "gif", "tiff", "tif", "webp");
     /** Comando del motor OCR externo (Tesseract). */
     private static final String OCR_CMD = "tesseract";
+    /** Timeout por invocación del motor OCR (design D2; límite acotado, spec seguridad-y-limites). */
+    static final int OCR_TIMEOUT_S = 120;
+    /** Timeout del sondeo del motor (`--version`, `--list-langs`; design D4). */
+    static final int PROBE_TIMEOUT_S = 10;
+
+    /**
+     * Seama de test (design D3): permite a los tests sustituir la ejecución del
+     * motor sin requerir Tesseract instalado. Defecto: {@code ExternalProcess.run}
+     * (sin directorio de trabajo). (package-private para tests.)
+     *
+     * <p>Desviación aplicada respecto al diseño original
+     * ({@code Function<List<String>, ExternalProcess.Result>}): se declara la
+     * interfaz local {@link OcrRunner} porque {@code ExternalProcess.run} lanza
+     * {@link IOException} y el timeout es por llamada (120 s OCR / 10 s sondeo).
+     */
+    static volatile OcrRunner ocrRunner = (argv, timeoutMs) -> ExternalProcess.run(argv, timeoutMs, null);
+
+    /** Ejecución del motor OCR externo (seama de test, design D3). */
+    @FunctionalInterface
+    interface OcrRunner {
+        ExternalProcess.Result run(List<String> argv, long timeoutMs) throws IOException;
+    }
 
     @Override
     public String name() {
@@ -265,18 +288,19 @@ public class OcrTool implements Tool {
 
     /**
      * OCR de una imagen ({@link File} o {@link BufferedImage}) delegando en
-     * el motor OCR externo (tesseract) vía {@link ProcessBuilder}.
-     * Captura {@code Throwable} y lo convierte en error claro sin matar el servidor (R-05).
+     * el motor OCR externo (tesseract) vía {@link ExternalProcess} (design D1,
+     * fix-ocr-spec-alignment; timeout {@link #OCR_TIMEOUT_S}, D2). Convierte los
+     * fallos del motor en error claro sin matar el servidor (R-05).
      */
     private static String ocrReadImage(Object source, String lang) {
+        File tmp = null; // PNG temporal (solo para BufferedImage; D5: limpieza en finally)
         File imgFile;
         try {
             if (source instanceof File f) {
                 imgFile = f;
             } else {
-                // BufferedImage → escribir a PNG temporal
-                File tmp = File.createTempFile("ocr-", ".png");
-                tmp.deleteOnExit();
+                tmp = File.createTempFile("ocr-", ".png");
+                tmp.deleteOnExit(); // respaldo por si el finally no llega a ejecutarse
                 javax.imageio.ImageIO.write((BufferedImage) source, "png", tmp);
                 imgFile = tmp;
             }
@@ -284,56 +308,68 @@ public class OcrTool implements Tool {
             throw new IllegalStateException("Error preparando imagen para OCR: " + describe(e), e);
         }
 
-        ProcessBuilder pb = new ProcessBuilder(OCR_CMD, imgFile.getAbsolutePath(), "stdout", "-l", lang);
-        pb.redirectErrorStream(true);
         try {
-            Process proc = pb.start();
-            String out = readFully(proc.getInputStream());
-            int exit;
-            try {
-                exit = proc.waitFor();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException("OCR interrumpido: " + describe(e), e);
+            ExternalProcess.Result r = ocrRunner.run(
+                List.of(OCR_CMD, imgFile.getAbsolutePath(), "stdout", "-l", lang),
+                OCR_TIMEOUT_S * 1000L);
+            if (r.timedOut()) {
+                throw new IllegalStateException("Timeout de OCR (" + OCR_TIMEOUT_S
+                    + " s): el motor tesseract no terminó en el tiempo límite");
             }
-            if (exit != 0) {
-                throw new IllegalStateException("tesseract salió con código " + exit + ": " + out.trim());
+            if (r.exitCode() != 0) {
+                throw new IllegalStateException("tesseract salió con código " + r.exitCode() + ": "
+                    + (r.stdout() + r.stderr()).trim());
             }
-            return out;
+            return r.stdout();
         } catch (IOException e) {
             throw new IllegalStateException("Error ejecutando tesseract: " + describe(e), e);
+        } finally {
+            // D5: el PNG temporal de la página se elimina siempre (éxito o fallo);
+            // deleteOnExit queda como respaldo.
+            if (tmp != null) {
+                try {
+                    Files.deleteIfExists(tmp.toPath());
+                } catch (IOException ignore) {
+                    // No crítico: deleteOnExit lo elimina al salir el JVM.
+                }
+            }
         }
     }
 
-    /** Lee todo el contenido de un InputStream como String UTF-8. */
-    private static String readFully(InputStream is) throws IOException {
-        StringBuilder sb = new StringBuilder();
-        try (var reader = new java.io.InputStreamReader(is, java.nio.charset.StandardCharsets.UTF_8)) {
-            char[] buf = new char[8192];
-            int n;
-            while ((n = reader.read(buf)) >= 0) sb.append(buf, 0, n);
-        }
-        return sb.toString();
-    }
-
-    /** Verifica si el motor OCR delegado (tesseract) está disponible en el PATH. */
+    /** Verifica si el motor OCR delegado (tesseract) está disponible (design D1: vía ExternalProcess). */
     private static boolean isOcrEngineAvailable() {
         try {
-            ProcessBuilder pb = new ProcessBuilder(OCR_CMD, "--version");
-            pb.redirectErrorStream(true);
-            Process proc = pb.start();
-            proc.waitFor();
-            return proc.exitValue() == 0;
+            ExternalProcess.Result r = ocrRunner.run(List.of(OCR_CMD, "--version"), PROBE_TIMEOUT_S * 1000L);
+            return r.success();
         } catch (Throwable t) {
             return false;
         }
     }
 
-    /** Obtiene los idiomas soportados por el motor OCR delegado. */
+    /**
+     * Idiomas soportados por el motor (design D4): consulta
+     * {@code tesseract --list-langs} (timeout acotado, {@link #PROBE_TIMEOUT_S} s)
+     * y extrae los códigos de las líneas sin dos puntos (la cabecera
+     * «List of available languages…:» lleva dos puntos y se excluye).
+     */
     private static String[] getSupportedLanguages() {
-        // Tika Parser OCR Module no expone una API pública directa de idiomas;
-        // se reporta el idioma por defecto.
-        return new String[]{DEFAULT_LANG};
+        ExternalProcess.Result r;
+        try {
+            r = ocrRunner.run(List.of(OCR_CMD, "--list-langs"), PROBE_TIMEOUT_S * 1000L);
+        } catch (IOException e) {
+            throw new IllegalStateException("No se pudo consultar tesseract --list-langs: " + describe(e), e);
+        }
+        if (r.timedOut()) {
+            throw new IllegalStateException("Timeout consultando tesseract --list-langs (" + PROBE_TIMEOUT_S + " s)");
+        }
+        List<String> langs = new ArrayList<>();
+        for (String line : r.stdout().split("\\R")) {
+            String code = line.strip();
+            if (!code.isEmpty() && !code.contains(":")) {
+                langs.add(code);
+            }
+        }
+        return langs.toArray(new String[0]);
     }
 
     /**

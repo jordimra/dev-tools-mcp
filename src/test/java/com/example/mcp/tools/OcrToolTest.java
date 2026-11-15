@@ -1,5 +1,7 @@
 package com.example.mcp.tools;
 
+import com.example.mcp.ExternalProcess;
+
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
@@ -8,6 +10,7 @@ import org.apache.pdfbox.pdmodel.encryption.AccessPermission;
 import org.apache.pdfbox.pdmodel.encryption.StandardProtectionPolicy;
 import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
@@ -263,8 +266,113 @@ class OcrToolTest {
     }
 
     // -------------------------------------------------------------------------
+    // Seama ocrRunner (fix-ocr-spec-alignment): idiomas reales, timeout y limpieza
+    // -------------------------------------------------------------------------
+
+    @AfterEach
+    void restauraOcrRunner() {
+        OcrTool.ocrRunner = (argv, timeoutMs) -> ExternalProcess.run(argv, timeoutMs, null);
+    }
+
+    @Test
+    @DisplayName("available (seama): --list-langs → lista los idiomas instalados (eng, spa)")
+    void availableListaIdiomasReales() {
+        OcrTool.ocrRunner = mockRunner(
+            "tesseract v5.3.4",
+            "List of available languages in \"C:\\tessdata\":\neng\nspa\n");
+        String out = tool.execute(Map.of("action", "available"));
+        assertTrue(out.contains("DISPONIBLE"), out);
+        assertTrue(out.contains("eng"), out);
+        assertTrue(out.contains("spa"), out);
+        assertFalse(out.contains("(ninguno reportado)"), out);
+    }
+
+    @Test
+    @DisplayName("available (seama): --list-langs sin idiomas → «(ninguno reportado)»")
+    void availableSinIdiomasReportados() {
+        OcrTool.ocrRunner = mockRunner(
+            "tesseract v5.3.4",
+            "List of available languages in \"C:\\tessdata\":\n");
+        String out = tool.execute(Map.of("action", "available"));
+        assertTrue(out.contains("DISPONIBLE"), out);
+        assertTrue(out.contains("(ninguno reportado)"), out);
+    }
+
+    @Test
+    @DisplayName("available (seama): binario ausente (IOException) → error claro invariable")
+    void availableMotorAusenteSeama() {
+        OcrTool.ocrRunner = (argv, timeoutMs) -> {
+            throw new IOException("tesseract no encontrado");
+        };
+        var e = assertThrows(IllegalStateException.class,
+            () -> tool.execute(Map.of("action", "available")));
+        assertTrue(e.getMessage().contains("Motor OCR no disponible"), e.getMessage());
+    }
+
+    @Test
+    @DisplayName("image (seama): timeout del motor → isError «Timeout de OCR (120 s)»")
+    void imageTimeoutMotor() throws IOException {
+        Path img = tmp.resolve("timeout.png");
+        writeTextImage(img, "Hello OCR World 1234", 800, 200, 60);
+        OcrTool.ocrRunner = (argv, timeoutMs) -> {
+            assertEquals(OcrTool.OCR_TIMEOUT_S * 1000L, timeoutMs,
+                "el OCR debe ejecutarse con el timeout acotado OCR_TIMEOUT_S");
+            return new ExternalProcess.Result(-1, "", "", true);
+        };
+        var e = assertThrows(IllegalStateException.class,
+            () -> tool.execute(Map.of("action", "image", "path", img.toString())));
+        assertTrue(e.getMessage().contains("Timeout de OCR (120 s)"), e.getMessage());
+    }
+
+    @Test
+    @DisplayName("pdf (seama): éxito → sin ficheros ocr-*.png nuevos en el temp (D5)")
+    void pdfExitoLimpiaTemporal() throws IOException {
+        Path p = tmp.resolve("exito.pdf");
+        writePdfWithText(p, "Zebra Quick 9876", "Fox Trot 555");
+        List<Path> antes = ocrTemporales();
+        OcrTool.ocrRunner = (argv, timeoutMs) ->
+            new ExternalProcess.Result(0, "texto de la página\n", "", false);
+        String out = tool.execute(Map.of("action", "pdf", "path", p.toString()));
+        String lower = out.toLowerCase(Locale.ROOT);
+        assertTrue(lower.contains("página 1 de 2"), out);
+        assertTrue(lower.contains("página 2 de 2"), out);
+        assertEquals(antes, ocrTemporales(), "no debe quedar ningún PNG temporal de OCR");
+    }
+
+    @Test
+    @DisplayName("pdf (seama): timeout del motor → isError y el PNG temporal se elimina igualmente")
+    void pdfTimeoutLimpiaTemporal() throws IOException {
+        Path p = tmp.resolve("timeout.pdf");
+        writePdfWithText(p, "Zebra Quick 9876");
+        List<Path> antes = ocrTemporales();
+        OcrTool.ocrRunner = (argv, timeoutMs) -> new ExternalProcess.Result(-1, "", "", true);
+        var e = assertThrows(IllegalStateException.class,
+            () -> tool.execute(Map.of("action", "pdf", "path", p.toString())));
+        assertTrue(e.getMessage().contains("Timeout de OCR (120 s)"), e.getMessage());
+        assertEquals(antes, ocrTemporales(), "el PNG temporal debe eliminarse incluso con timeout");
+    }
+
+    // -------------------------------------------------------------------------
     // Fixtures sintéticos (Java2D / PDFBox) en @TempDir — sin red, sin datos reales
     // -------------------------------------------------------------------------
+
+    /** Runner falso: --version responde disponible; --list-langs devuelve la lista dada. */
+    private static OcrTool.OcrRunner mockRunner(String versionOut, String listLangsOut) {
+        return (argv, timeoutMs) -> argv.size() > 1 && argv.get(1).equals("--list-langs")
+            ? new ExternalProcess.Result(0, listLangsOut, "", false)
+            : new ExternalProcess.Result(0, versionOut, "", false);
+    }
+
+    /** Ficheros ocr-*.png del directorio temporal del sistema (afirma la limpieza, D5). */
+    private static List<Path> ocrTemporales() throws IOException {
+        Path dir = Path.of(System.getProperty("java.io.tmpdir"));
+        try (var s = Files.list(dir)) {
+            return s.filter(f -> {
+                String n = f.getFileName().toString();
+                return n.startsWith("ocr-") && n.endsWith(".png");
+            }).sorted().toList();
+        }
+    }
 
     /** Crea un PDF (PDFBox) con una página por texto, fuente Helvetica 40 pt. */
     private static void writePdfWithText(Path p, String... pageTexts) throws IOException {
