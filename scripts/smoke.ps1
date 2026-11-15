@@ -9,7 +9,7 @@
 #
 # Sin red, sin dependencias, idempotente. PowerShell 5.1+ (Windows).
 #
-# Uso:  powershell -NoProfile -File scripts/smoke.ps1 [-Jar ruta\mcp-server.jar]
+# Uso:  powershell -NoProfile -File scripts/smoke.ps1 [-Jar ruta\dev-tools-mcp.jar]
 
 param(
     [string]$Jar = ""
@@ -17,9 +17,9 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-# Ruta del JAR: parametro opcional; defecto target/mcp-server.jar relativo a la raiz del repo.
+# Ruta del JAR: parametro opcional; defecto target/dev-tools-mcp.jar relativo a la raiz del repo.
 if ([string]::IsNullOrEmpty($Jar)) {
-    $Jar = Join-Path (Split-Path $PSScriptRoot -Parent) "target\mcp-server.jar"
+    $Jar = Join-Path (Split-Path $PSScriptRoot -Parent) "target\dev-tools-mcp.jar"
 }
 
 $script:results = @()
@@ -37,7 +37,7 @@ if (-not (Test-Path $Jar)) {
     Write-Host "       Construyelo primero con:  mvn -o package"
     exit 1
 }
-Add-Check "JAR existe (target/mcp-server.jar)" $true
+Add-Check "JAR existe (target/dev-tools-mcp.jar)" $true
 
 # (2) Sesion minima en un req.jsonl temporal (UTF-8, 8 lineas)
 $reqFile = Join-Path $env:TEMP "mcp-smoke-req.jsonl"

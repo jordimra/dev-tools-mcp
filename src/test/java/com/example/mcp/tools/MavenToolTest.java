@@ -32,7 +32,7 @@ class MavenToolTest {
         String project = System.getProperty("user.dir");
         String out = tool.execute(Map.of("action", "pom", "path", project));
 
-        assertTrue(out.contains("com.example:mcp-server:1.0.0"), "GAV: " + out);
+        assertTrue(out.contains("com.example:dev-tools-mcp:2.0.0"), "GAV: " + out);
         assertTrue(out.contains("sqlite-jdbc"), out);
         assertTrue(out.contains("junit-jupiter"), out);
         assertTrue(out.contains("test"), "scope test de junit: " + out);

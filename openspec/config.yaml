@@ -9,7 +9,7 @@ context: |
   el SDK oficial (mcp-core 2.1.0) montado sobre el pre-filtro StdioProtocolGuard
   (conserva las semánticas de línea base ante líneas que el SDK rechazaria); JsonUtil
   solo lo usan el pre-filtro y los tests. Artefacto: fat JAR vía maven-assembly
-  (target/mcp-server.jar). Desarrollo Windows-first; el código debe mantener
+  (target/dev-tools-mcp.jar). Desarrollo Windows-first; el código debe mantener
   portabilidad Java.
 
   Idioma: todos los artefactos OpenSpec (proposal, specs, design, tasks) y los
@@ -39,7 +39,7 @@ context: |
     Maven local. JUnit 5 (jupiter 5.11.0) y maven-surefire-plugin 3.2.5 están
     verificados disponibles offline (DEC-5).
   - Comandos: build `mvn package` · tests `mvn test` · smoke
-    `Get-Content req.jsonl -Encoding UTF8 | java -jar target\mcp-server.jar`.
+    `Get-Content req.jsonl -Encoding UTF8 | java -jar target\dev-tools-mcp.jar`.
   - Tests de caracterización: JUnit 5 en src/test/java/com/example/mcp/; fixtures
     sintéticos generados en @TempDir (nunca datos reales del usuario); sin red.
   - No se declara una línea base ejecutable hasta que `mvn test` exista y sea verde.

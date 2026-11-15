@@ -1,8 +1,8 @@
-# mcp-server (dev-tools-mcp)
+# dev-tools-mcp
 
 Servidor **MCP (Model Context Protocol) tools-only** sobre **stdio** escrito en
 **Java 21**. Expone 33 herramientas al cliente MCP (un LLM) mediante JSON-RPC
-2.0 línea a línea. Artefacto: fat JAR `target/mcp-server.jar` (Maven, build
+2.0 línea a línea. Artefacto: fat JAR `target/dev-tools-mcp.jar` (Maven, build
 offline contra repositorio local).
 
 ## Requisitos
@@ -15,7 +15,7 @@ offline contra repositorio local).
 ## Construcción y pruebas
 
 ```powershell
-mvn -o package     # genera target/mcp-server.jar
+mvn -o package     # genera target/dev-tools-mcp.jar
 mvn -o test        # suite JUnit 5 (tests de caracterización de la línea base)
 ```
 
@@ -24,7 +24,7 @@ Smoke:
 ```powershell
 powershell -NoProfile -File scripts/smoke.ps1
 # o manualmente:
-Get-Content req.jsonl -Encoding UTF8 | java -jar target\mcp-server.jar
+Get-Content req.jsonl -Encoding UTF8 | java -jar target\dev-tools-mcp.jar
 ```
 
 ## Registro en un cliente MCP
@@ -32,9 +32,9 @@ Get-Content req.jsonl -Encoding UTF8 | java -jar target\mcp-server.jar
 ```json
 {
   "mcpServers": {
-    "dev-tools": {
+    "dev-tools-mcp": {
       "command": "java",
-      "args": ["-jar", "B:\\ruta\\mcp-server\\target\\mcp-server.jar"]
+      "args": ["-jar", "B:\\ruta\\dev-tools-mcp\\target\\dev-tools-mcp.jar"]
     }
   }
 }
