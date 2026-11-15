@@ -1,0 +1,112 @@
+# mcp-server (dev-tools-mcp)
+
+Servidor **MCP (Model Context Protocol) tools-only** sobre **stdio** escrito en
+**Java 21**. Expone 31 herramientas al cliente MCP (un LLM) mediante JSON-RPC
+2.0 línea a línea. Artefacto: fat JAR `target/mcp-server.jar` (Maven, build
+offline contra repositorio local).
+
+## Requisitos
+
+- JDK 21
+- Maven (build offline: `mvn -o`; todas las dependencias están en el
+  repositorio Maven local)
+- Windows-first (el código mantiene portabilidad Java)
+
+## Construcción y pruebas
+
+```powershell
+mvn -o package     # genera target/mcp-server.jar
+mvn -o test        # suite JUnit 5 (tests de caracterización de la línea base)
+```
+
+Smoke:
+
+```powershell
+powershell -NoProfile -File scripts/smoke.ps1
+# o manualmente:
+Get-Content req.jsonl -Encoding UTF8 | java -jar target\mcp-server.jar
+```
+
+## Registro en un cliente MCP
+
+```json
+{
+  "mcpServers": {
+    "dev-tools": {
+      "command": "java",
+      "args": ["-jar", "B:\\ruta\\mcp-server\\target\\mcp-server.jar"]
+    }
+  }
+}
+```
+
+## Herramientas (31)
+
+| Herramienta | Acciones |
+|-------------|----------|
+| `echo` | `echo` (verificación de canal) |
+| `system_info` | información del sistema |
+| `datetime` | `now`, `convert`, `format`, `diff` |
+| `encoding` | `base64`, `url`, `hex`, `charset` |
+| `hash` | hash MD5/SHA-1/SHA-256, `hmac` |
+| `csv` | `read`, `filter`, `write` |
+| `json` | `parse`, `format`, `jsonpath`, `validate` |
+| `xml` | `parse`, `format`, `xpath`, `validate` (XSD) |
+| `properties` | `.properties`/`.ini`/`.env`: `read`, `set`, `delete` |
+| `diff` | `compare`, `patch`, `apply` (LCS) |
+| `template` | `render` (Mustache, subconjunto) |
+| `zip` | `create`, `list`, `extract` (zip-slip safe) |
+| `git` | `log`, `blame`, `diff`, `status`, `branch`, `stash` |
+| `maven` | `run`, `pom`, `deps` |
+| `clipboard` | `get`, `set` |
+| `process` | `list`, `kill`, `ports` |
+| `registry` | `list`, `get` (solo lectura) |
+| `service` | `list`, `start`, `stop` |
+| `file` | `read`, `write`, `append`, `delete`, `move`, `copy`, `list_dir`, `tree`, `file_info`, `create_dir`, `search_content`, `find_files`, `replace_in_file` |
+| `shell` | `cmd`, `powershell`, `run` (con timeout y captura de stderr) |
+| `browser` | Chrome/Edge/Firefox vía WebDriver W3C: `start`, `close`, `status`, `open`, `back`, `forward`, `refresh`, `url`, `title`, `source`, `find`, `click`, `fill`, `text`, `attribute`, `screenshot`, `script` |
+| `markdown` | `to_html`, `to_text`, `extract_toc`, `extract_links`, `summary` |
+| `sqlite` | `query`, `execute`, `list_tables`, `describe_table`, `list_databases` |
+| `pdf` | `extract_text`, `extract_page`, `info`, `list_pages`, `search` |
+| `excel` | `list_sheets`, `read_sheet`, `read_range`, `cell_info`, `write_cell`, `write_range`, `create`, `info`, `find` |
+| `word` | `extract_text`, `info`, `list_sections`, `read_tables`, `search`, `replace_text`, `append_text`, `create` |
+| `ocr` | `image`, `pdf`, `available` (Tika Parser OCR delega en Tesseract; solo lectura) |
+| `disasm_com` | desensamblado de `.COM` DOS (8086/80186/V20) |
+| `cfg_com` | bloques básicos y grafo de control de `.COM` |
+| `annotate_dos_calls` | anotación de interrupciones INT DOS/BIOS |
+| `string_scan` | escaneo de cadenas `$`/ASCII y referencias en `.COM` |
+
+## Arquitectura
+
+```
+Main → McpServerFactory → StdioProtocolGuard (pre-filtro de línea base)
+     → transporte stdio del SDK oficial MCP (mcp-core 2.1.0)
+     → ToolAdapter (serializa, convierte errores a isError)
+     → Tool (interfaz; una clase por herramienta en com.example.mcp.tools)
+```
+
+- `StdioProtocolGuard`: conserva las semánticas de línea base ante líneas que
+  el transporte del SDK rechazaría (-32700/-32600/-32602 con sesión viva,
+  hold de EOF).
+- Paquete `com.example.mcp.browser`: cliente W3C WebDriver sobre
+  `java.net.http.HttpClient` (drivers en `driver/`).
+- Paquete `com.example.mcp.x86`: desensamblador 16 bits, grafo de control y
+  tablas DOS para los 4 tools de análisis de `.COM`.
+
+## Restricciones de diseño (no violar)
+
+- **stdout es exclusivo del protocolo MCP**; logs y errores **solo a stderr**.
+- **Build offline obligatorio**: no añadir dependencias de runtime sin
+  justificación en el design de un cambio OpenSpec.
+- **Alcance local de desarrollo (DEC-4)**: `shell`, `file`, `sqlite`,
+  `browser`, etc. operan sin sandbox ni allow-lists, con los permisos del
+  usuario del servidor (riesgo documentado en `openspec/specs/seguridad-y-limites`).
+- Bucle monohilo: las `tools/call` se procesan de forma serializada
+  (línea base).
+
+## Documentación
+
+- `openspec/`: especificaciones y cambios (flujo OpenSpec, esquema
+  `spec-driven`).
+- `docs/openspec/diagnostico-inicial.md`: línea base de comportamiento
+  (referencia obligatoria; quirks Q-01…Q-05 congelados por DEC-3).
