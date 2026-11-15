@@ -5,10 +5,12 @@ schema: spec-driven
 # Solo restricciones que un agente NO puede inferir del código.
 # ============================================================
 context: |
-  Proyecto: servidor MCP (tools-only) sobre stdio en Java 21. JSON-RPC 2.0 línea a
-  línea implementado a mano (JsonUtil, sin framework). Artefacto: fat JAR vía
-  maven-assembly (target/mcp-server.jar). Desarrollo Windows-first; el código debe
-  mantener portabilidad Java.
+  Proyecto: servidor MCP (tools-only) sobre stdio en Java 21. El protocolo lo gestiona
+  el SDK oficial (mcp-core 2.1.0) montado sobre el pre-filtro StdioProtocolGuard
+  (conserva las semánticas de línea base ante líneas que el SDK rechazaria); JsonUtil
+  solo lo usan el pre-filtro y los tests. Artefacto: fat JAR vía maven-assembly
+  (target/mcp-server.jar). Desarrollo Windows-first; el código debe mantener
+  portabilidad Java.
 
   Idioma: todos los artefactos OpenSpec (proposal, specs, design, tasks) y los
   comentarios de código se escriben en ESPAÑOL. Los términos técnicos estándar
@@ -20,10 +22,11 @@ context: |
   marcados "congelar" son la línea base: no se modifican salvo que el cambio lo
   declare explícitamente en su propuesta.
 
-  Defectos conocidos que DEBEN resolverse en el primer cambio (con tests de
-  regresión): D-01 (ClassCastException no capturada en McpServer con params o
-  arguments no-objeto → crash del proceso; debe responder -32602 y seguir vivo) y
-  D-02 (file find_files con glob * y ? no funciona; FileTool.java:357-358).
+  Defectos de línea base D-01 y D-02: RESUELTOS en el cambio #1
+  (2026-11-06-add-tool-suite), con tests de regresión: D-01 (crash por params/arguments
+  no-objeto; debe responder -32602 y seguir vivo) → P-09/P-10 en
+  McpServerProtocolTest; D-02 (glob * y ? en file find_files) → F-06 en
+  FileToolFindFilesTest. No volver a abordarlos.
 
   Seguridad por diseño (aceptado como riesgo documentado, DEC-4): las herramientas
   shell/file/sqlite operan sin sandbox (solo desarrollo local de confianza). Ningún
@@ -58,7 +61,7 @@ rules:
     - Distinguir comportamiento línea base de requirement nuevo
   design:
     - En español; mínimo viable, respetar la arquitectura existente
-      (Main → McpServer → Tool + JsonUtil)
+      (Main → McpServerFactory → StdioProtocolGuard → SDK mcp-core 2.1.0 → ToolAdapter → Tool)
     - Justificar cualquier nueva dependencia (build offline)
     - Considerar el impacto en el bucle monohilo y en stdout/stderr
   tasks:
