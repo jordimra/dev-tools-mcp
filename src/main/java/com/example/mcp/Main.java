@@ -79,6 +79,7 @@ public class Main {
             browser,              // chrome/edge/firefox vía WebDriver W3C: start/close/status,
                                   // open, back, forward, refresh, url, title, source,
                                   // find, click, fill, text, attribute, screenshot, script
+            new HttpTool(),       // request, download (HTTP no interactivo; JDK java.net.http)
             new MarkdownTool(),   // to_html, to_text, extract_toc, extract_links, summary
             new SqliteTool(),     // query, execute, list_tables, describe_table, list_databases
 

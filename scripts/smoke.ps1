@@ -2,8 +2,9 @@
 #
 # Ejecuta el fat JAR con una sesion minima (initialize, notifications/initialized,
 # tools/list, tools/call echo, ping) y comprueba las salidas esperadas:
-# exit code 0, respuestas JSON-RPC correctas (31 herramientas, echo, ping),
-# cierre limpio en stderr y la linea de log por peticion (D1).
+# exit code 0, respuestas JSON-RPC correctas (32 herramientas con http en
+# inputSchema, echo, ping), cierre limpio en stderr y la linea de log por
+# peticion (D1).
 #
 # Sin red, sin dependencias, idempotente. PowerShell 5.1+ (Windows).
 #
@@ -83,11 +84,21 @@ Add-Check "initialize responde protocolVersion" $stdoutText.Contains('"protocolV
 # linea cuyo result.tools es un array (la respuesta de initialize contiene
 # "capabilities":{"tools":...} y algunos schemas tienen una propiedad "name").
 $toolCount = -1
+$toolNames = @()
+$httpEntry = $null
 foreach ($l in $stdoutLines) {
     try { $j = $l | ConvertFrom-Json } catch { continue }
-    if ($j.result -and ($j.result.tools -is [Array])) { $toolCount = @($j.result.tools).Count; break }
+    if ($j.result -and ($j.result.tools -is [Array])) {
+        $toolCount = @($j.result.tools).Count
+        $toolNames = @($j.result.tools | ForEach-Object { $_.name })
+        $httpEntry = @($j.result.tools) | Where-Object { $_.name -eq "http" } | Select-Object -First 1
+        break
+    }
 }
-Add-Check "tools/list expone las 31 herramientas" ($toolCount -eq 31) "contadas: $toolCount"
+# change add-http-tool (delta protocolo-mcp): 32 herramientas.
+Add-Check "tools/list expone las 32 herramientas" ($toolCount -eq 32) "contadas: $toolCount"
+
+Add-Check "tools/list incluye http con inputSchema" (($toolNames -contains "http") -and ($null -ne $httpEntry) -and ($httpEntry.inputSchema -is [PSCustomObject])) $toolNames
 
 Add-Check "tools/call echo devuelve 'smoke-ok'" $stdoutText.Contains("smoke-ok") $stdoutText
 
