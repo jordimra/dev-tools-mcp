@@ -14,3 +14,8 @@
 - [x] 1.4 `mvn -o test` verde (suite completa; resumen pasados/fallados). Si
       `tesseract` está instalado en la máquina, verificación manual de
       `ocr available` (opcional; se documenta el resultado).
+      Realizado: tesseract SÍ instalado (C:\Program Files\Tesseract-OCR); la rama
+      real quedó verificada por la suite — `availableSinExcepcionNoControlada`
+      (DISPONIBLE + idiomas reales vía `--list-langs`) y los happy-paths
+      `imageReconoceTexto`/`pdfReconoceTexto` se ejecutaron con el motor real.
+      Suite: 486/486 verdes (mvn -o test, PATH corregido).
