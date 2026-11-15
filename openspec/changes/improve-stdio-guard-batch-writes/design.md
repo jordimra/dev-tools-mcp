@@ -14,7 +14,12 @@
   ```
   `lines` sigue siendo `volatile int` (lo escribe el hilo del SDK, lo lee el de
   lectura del guard: el acceso por lote no cambia la visibilidad). Una sola
-  `super.write` por respuesta en vez de una por byte.
+  escritura al flujo destino por respuesta en vez de una por byte.
+  Desviación aplicada respecto al diseño original: la escritura es
+  `target.write(b, off, len)` sobre una referencia directa al `OutputStream`
+  (no `super.write`), porque `FilterOutputStream.write(byte[], off, len)`
+  delega byte a byte en `write(int)` y volvería a contar cada LF (doble
+  conteo, detectado en la ejecución).
 
 - **D2 — `write(int)` sin cambios.** Se mantiene para cualquier escritor que
   use la API de byte único; su coste es marginal (el SDK y el guard usan

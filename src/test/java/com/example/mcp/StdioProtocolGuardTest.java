@@ -382,4 +382,52 @@ class StdioProtocolGuardTest {
         assertTrue(ms < 3000, "no debe esperar el timeout de 5 s: " + ms + " ms");
         assertTrue(drained.await(3, TimeUnit.SECONDS));
     }
+
+    @Test
+    @DisplayName("write(byte[],off,len) cuenta los LF del rango [off, off+len) (D1)")
+    void batchWriteCountsNewlines() throws IOException {
+        feed("{}\n");
+        var counter = (StdioProtocolGuard.ResponseLineCounter) guard.output();
+
+        // Tres LF dentro del rango [1, 5); los LF fuera del rango no cuentan.
+        byte[] buf = {'x', '\n', 'a', '\n', '\n', 'y', '\n'};
+        counter.write(buf, 1, 4);
+        assertEquals(3, counter.lineCount());
+
+        // write(byte[]) (rango completo) suma 1.
+        counter.write(new byte[]{'z', '\n'});
+        assertEquals(4, counter.lineCount());
+    }
+
+    @Test
+    @DisplayName("write(byte[],off,len) con suppressCounting no cuenta (D3)")
+    void batchWriteSuppressedNotCounted() throws IOException {
+        feed("{}\n");
+        var counter = (StdioProtocolGuard.ResponseLineCounter) guard.output();
+
+        counter.suppressCounting = true;
+        counter.write(new byte[]{'a', '\n', 'b', '\n'}, 0, 4);
+        counter.suppressCounting = false;
+        assertEquals(0, counter.lineCount(), "las escrituras con suppressCounting no cuentan");
+
+        counter.write(new byte[]{'c', '\n'}, 0, 2);
+        assertEquals(1, counter.lineCount(), "el conteo se retoma al levantar suppressCounting");
+    }
+
+    @Test
+    @DisplayName("write(int) sigue contando por LF (D2)")
+    void singleByteWriteStillCounts() throws IOException {
+        feed("{}\n");
+        var counter = (StdioProtocolGuard.ResponseLineCounter) guard.output();
+
+        counter.write('a');
+        counter.write('\n');
+        counter.write('\n');
+        assertEquals(2, counter.lineCount());
+
+        counter.suppressCounting = true;
+        counter.write('\n');
+        counter.suppressCounting = false;
+        assertEquals(2, counter.lineCount(), "write(int) con suppressCounting no cuenta");
+    }
 }

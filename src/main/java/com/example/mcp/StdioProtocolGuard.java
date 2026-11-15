@@ -416,20 +416,26 @@ public class StdioProtocolGuard extends InputStream {
      * {@code synchronized(out)} y Jackson no emite CR/LF sin escapar). Las
      * escrituras directas del guard se hacen con {@code suppressCounting}
      * activo, dentro del mismo monitor.
+     * (package-private para tests.)
      */
-    private static final class ResponseLineCounter extends FilterOutputStream {
+    static final class ResponseLineCounter extends FilterOutputStream {
 
         volatile boolean suppressCounting;
         /** Solo lo escribe el hilo de escritura del SDK; lo lee el de lectura (volatile). */
         private volatile int lines;
+        /** Referencia directa al flujo destino: evita el bucle byte a byte de
+         *  {@link FilterOutputStream#write(byte[], int, int)}, que delega en
+         *  {@code write(int)} y volvería a contar cada LF (doble conteo). */
+        private final OutputStream target;
 
         ResponseLineCounter(OutputStream out) {
             super(out);
+            this.target = out;
         }
 
         @Override
         public void write(int b) throws IOException {
-            super.write(b);
+            target.write(b);
             if (!suppressCounting && b == LF) {
                 lines++;
             }
@@ -437,10 +443,16 @@ public class StdioProtocolGuard extends InputStream {
 
         @Override
         public void write(byte[] b, int off, int len) throws IOException {
-            // Delega en write(int) (que cuenta); no contar aquí de nuevo.
-            for (int i = off; i < off + len; i++) {
-                write(b[i]);
+            // Conteo por lote (D1): cuenta los LF del rango directamente
+            // (sin delegar byte a byte en write(int)); una sola escritura.
+            if (!suppressCounting) {
+                for (int i = off; i < off + len; i++) {
+                    if (b[i] == LF) {
+                        lines++;
+                    }
+                }
             }
+            target.write(b, off, len);
         }
 
         int lineCount() {
