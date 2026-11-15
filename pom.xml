@@ -83,16 +83,6 @@
         </dependency>
 
         <!--
-            Tika Parsers — OCR delegado (Apache Tika 3.3.0, licencia Apache 2.0).
-            Design D1 (task 1.1, usuario): resuelto una vez vía Maven en el repo local
-            para build offline (`mvn -o package`). Parte del ecosistema Apache ya
-            presente (PDFBox, POI). `tika-parsers` incluye el parser de imagen/OCR
-            (delegado en Tesseract cuando está disponible); sin motor, `available`
-            reporta no disponible y `image`/`pdf` devuelven isError (design D2/D4).
-            Nota: `tika-parser-ocr-module` es solo un POM sin clases; se usa
-            `tika-parsers` que contiene el código real de OCR.
-        -->
-        <!--
             Tika Parser OCR Module — OCR delegado (Apache Tika 3.3.0, licencia Apache 2.0).
             Design D1 (task 1.1, usuario): resuelto una vez vía Maven en el repo local
             para build offline (`mvn -o package`). Parte del ecosistema Apache ya
