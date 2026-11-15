@@ -1,0 +1,109 @@
+# smoke.ps1 - Verificacion de humo del servidor MCP (add-request-logging-smoke, D2).
+#
+# Ejecuta el fat JAR con una sesion minima (initialize, notifications/initialized,
+# tools/list, tools/call echo, ping) y comprueba las salidas esperadas:
+# exit code 0, respuestas JSON-RPC correctas (31 herramientas, echo, ping),
+# cierre limpio en stderr y la linea de log por peticion (D1).
+#
+# Sin red, sin dependencias, idempotente. PowerShell 5.1+ (Windows).
+#
+# Uso:  powershell -NoProfile -File scripts/smoke.ps1 [-Jar ruta\mcp-server.jar]
+
+param(
+    [string]$Jar = ""
+)
+
+$ErrorActionPreference = "Stop"
+
+# Ruta del JAR: parametro opcional; defecto target/mcp-server.jar relativo a la raiz del repo.
+if ([string]::IsNullOrEmpty($Jar)) {
+    $Jar = Join-Path (Split-Path $PSScriptRoot -Parent) "target\mcp-server.jar"
+}
+
+$script:results = @()
+function Add-Check {
+    param([string]$Name, [bool]$Ok, [string]$Detail = "")
+    $script:results += [pscustomobject]@{ Name = $Name; Ok = $Ok }
+    $mark = if ($Ok) { "PASS" } else { "FAIL" }
+    Write-Host "[$mark] $Name"
+    if (-not $Ok -and $Detail) { Write-Host "       $Detail" }
+}
+
+# (1) El JAR existe
+if (-not (Test-Path $Jar)) {
+    Write-Host "[FAIL] JAR no encontrado: $Jar"
+    Write-Host "       Construyelo primero con:  mvn -o package"
+    exit 1
+}
+Add-Check "JAR existe (target/mcp-server.jar)" $true
+
+# (2) Sesion minima en un req.jsonl temporal (UTF-8, 5 lineas)
+$reqFile = Join-Path $env:TEMP "mcp-smoke-req.jsonl"
+$req = @(
+    '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"smoke","version":"1.0.0"}}}',
+    '{"jsonrpc":"2.0","method":"notifications/initialized"}',
+    '{"jsonrpc":"2.0","id":2,"method":"tools/list"}',
+    '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"echo","arguments":{"message":"smoke-ok"}}}',
+    '{"jsonrpc":"2.0","id":4,"method":"ping"}'
+)
+# UTF-8 sin BOM: un BOM (Set-Content -Encoding UTF8 de PS 5.1) invalidaria la
+# primera linea JSON-RPC (parse error -32700).
+[IO.File]::WriteAllLines($reqFile, $req, (New-Object System.Text.UTF8Encoding($false)))
+
+try {
+    # (3) Ejecucion del fat JAR: stdin desde el jsonl, stdout y stderr a ficheros
+    #     temporales. Se usa redireccion de cmd /c (bytes crudos) en lugar del pipe de
+    #     PowerShell 5.1, que corrompe la primera linea que llega a java.
+    $outFile = Join-Path $env:TEMP "mcp-smoke-out.txt"
+    $errFile = Join-Path $env:TEMP "mcp-smoke-err.txt"
+    cmd /c ("java -jar ""{0}"" < ""{1}"" > ""{2}"" 2> ""{3}""" -f $Jar, $reqFile, $outFile, $errFile)
+    $exitCode = $LASTEXITCODE
+    $stdoutLines = @()
+    if (Test-Path $outFile) { $stdoutLines = @(Get-Content $outFile -Encoding UTF8) }
+    $stderrText = ""
+    if (Test-Path $errFile) {
+        $stderrText = [string](Get-Content $errFile -Raw -ErrorAction SilentlyContinue)
+        if ($null -eq $stderrText) { $stderrText = "" }
+    }
+}
+finally {
+    Remove-Item $reqFile -Force -ErrorAction SilentlyContinue
+    Remove-Item $outFile -Force -ErrorAction SilentlyContinue
+    Remove-Item $errFile -Force -ErrorAction SilentlyContinue
+}
+
+$stdoutText = ($stdoutLines -join "`n")
+
+# (4) Comprobaciones de salida
+Add-Check "codigo de salida 0" ($exitCode -eq 0) "exit code: $exitCode"
+
+Add-Check "initialize responde protocolVersion" $stdoutText.Contains('"protocolVersion"') ((($stdoutLines | Select-Object -First 2) -join " | "))
+
+# Contar herramientas parseando el JSON: la respuesta de tools/list es la unica
+# linea cuyo result.tools es un array (la respuesta de initialize contiene
+# "capabilities":{"tools":...} y algunos schemas tienen una propiedad "name").
+$toolCount = -1
+foreach ($l in $stdoutLines) {
+    try { $j = $l | ConvertFrom-Json } catch { continue }
+    if ($j.result -and ($j.result.tools -is [Array])) { $toolCount = @($j.result.tools).Count; break }
+}
+Add-Check "tools/list expone las 31 herramientas" ($toolCount -eq 31) "contadas: $toolCount"
+
+Add-Check "tools/call echo devuelve 'smoke-ok'" $stdoutText.Contains("smoke-ok") $stdoutText
+
+$pingLine = ($stdoutLines | Where-Object { $_ -match '"id"\s*:\s*4' } | Select-Object -First 1)
+$pingOk = ($null -ne $pingLine) -and ($pingLine -match '"result"\s*:\s*\{\s*\}')
+Add-Check "ping responde {}" $pingOk ([string]$pingLine)
+
+Add-Check "stderr: cierre limpio ('Servidor finalizado')" $stderrText.Contains("Servidor finalizado") $stderrText
+
+$logLineOk = $stderrText -match 'tools/call echo\s.*ok en \d+ ms'
+Add-Check "stderr: log por peticion de echo (D1)" $logLineOk $stderrText
+
+# Resumen
+$pass = @($script:results | Where-Object { $_.Ok }).Count
+$total = $script:results.Count
+Write-Host ""
+Write-Host ("Resumen: {0}/{1} comprobaciones PASS" -f $pass, $total)
+if ($pass -lt $total) { exit 1 }
+exit 0
