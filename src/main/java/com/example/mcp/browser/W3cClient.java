@@ -294,9 +294,10 @@ public class W3cClient {
         return root;
     }
 
-    private static JsonNode parseQuietly(String body) {
+    /** Parseo tolerante: body nulo/vacío o JSON no válido → null. */
+    private JsonNode parseQuietly(String body) {
         try {
-            return body == null || body.isBlank() ? null : new ObjectMapper().readTree(body);
+            return body == null || body.isBlank() ? null : json.readTree(body);
         } catch (Exception e) {
             return null;
         }
