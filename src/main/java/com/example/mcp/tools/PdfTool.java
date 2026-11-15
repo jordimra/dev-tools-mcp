@@ -1,18 +1,26 @@
 package com.example.mcp.tools;
 
+import com.example.mcp.ExternalProcess;
 import com.example.mcp.Tool;
 import com.example.mcp.ToolArgs;
 
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDDocumentInformation;
+import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.PDPageContentStream;
+import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.apache.pdfbox.pdmodel.encryption.AccessPermission;
+import org.apache.pdfbox.pdmodel.font.PDFont;
+import org.apache.pdfbox.pdmodel.font.PDType1Font;
+import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 import org.apache.pdfbox.text.PDFTextStripper;
 
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.regex.Matcher;
@@ -38,7 +46,14 @@ import java.util.regex.Pattern;
  *   <li>{@code list_pages}    — lista todas las páginas con un fragmento de texto de cada una</li>
  *   <li>{@code search}        — busca texto (literal o regex) y devuelve coincidencias con contexto</li>
  *   <li>{@code compare}       — compara el texto de dos PDF y devuelve una diferencia línea a línea</li>
+ *   <li>{@code create}        — genera un PDF nativo desde secciones de texto (PDFBox)</li>
+ *   <li>{@code convert}       — convierte Office (.docx/.xlsx/.doc/.xls) a PDF (LibreOffice headless)</li>
+ *   <li>{@code available}     — disponibilidad de 'create' (PDFBox) y 'convert' (LibreOffice)</li>
  * </ul>
+ *
+ * <p>Escritura restringida (spec pdf «Solo lectura», modificado por add-pdf-create):
+ * las únicas acciones que escriben son {@code create} y {@code convert}; ninguna
+ * acción modifica un PDF existente.
  *
  * <p>La acción {@code compare} requiere {@code path} (PDF A) y {@code path_b} (PDF B).
  * Opcional: {@code max_diff_lines} (límite de líneas de salida, por defecto 400) y
@@ -53,6 +68,48 @@ public class PdfTool implements Tool {
     private static final int MAX_DIFF_INPUT_LINES = 2000;
     private static final int DEFAULT_MAX_DIFF_LINES = 400;
 
+    // ------------------------------------------------------------------
+    // Conversión Office a PDF (change add-pdf-create, design D3/D4)
+    // ------------------------------------------------------------------
+
+    /** Comando del convertidor externo (LibreOffice headless). */
+    static final String SOFFICE_CMD = "soffice";
+    /** Timeout del sondeo del convertidor (`--version`; design D4, patrón OcrTool). */
+    static final long PROBE_TIMEOUT_MS = 10_000;
+    // Layout de 'create' (design D2): A4, márgenes 50 pt, fuentes base 14.
+    static final int MARGIN_PT = 50;
+    static final float TITLE_SIZE = 18f;
+    static final float HEADING_SIZE = 14f;
+    static final float BODY_SIZE = 11f;
+    /** Fuentes base 14 según la especie de línea (0 = título, 1 = heading, 2 = cuerpo). */
+    static final Map<Integer, PDFont> FONTS = Map.of(
+        0, new PDType1Font(Standard14Fonts.FontName.HELVETICA_BOLD),
+        1, new PDType1Font(Standard14Fonts.FontName.HELVETICA_BOLD),
+        2, new PDType1Font(Standard14Fonts.FontName.HELVETICA));
+    /** Timeout por defecto de conversión (design D3; 30 s, patrón shell). */
+    static final long DEFAULT_CONVERT_TIMEOUT_MS = 30_000;
+    /** Tope de conversión (spec seguridad-y-limites «Límite temporal de la conversión PDF»). */
+    static final long MAX_CONVERT_TIMEOUT_MS = 120_000;
+    /** Extensiones Office aceptadas por 'convert' (design D3; paridad POI word/excel). */
+    static final Set<String> OFFICE_EXTS = Set.of("docx", "xlsx", "doc", "xls");
+    /** Límite de entrada de 'create': caracteres totales de secciones (design D2). */
+    static final int MAX_CREATE_CHARS = 200_000;
+
+    /**
+     * Seama de test (design D4, patrón {@code OcrTool.ocrRunner}): sustituye la
+     * ejecución del convertidor LibreOffice y su sondeo. Defecto:
+     * {@code ExternalProcess.run} (argv por lista, sin shell).
+     * (package-private volatile para tests sin LibreOffice instalado.)
+     */
+    static volatile SofficeRunner sofficeRunner =
+        (argv, timeoutMs) -> ExternalProcess.run(argv, timeoutMs, null);
+
+    /** Ejecución del convertidor externo (seama de test, design D4). */
+    @FunctionalInterface
+    interface SofficeRunner {
+        ExternalProcess.Result run(List<String> argv, long timeoutMs) throws IOException;
+    }
+
     @Override
     public String name() {
         return "pdf";
@@ -60,12 +117,14 @@ public class PdfTool implements Tool {
 
     @Override
     public String description() {
-        return "Lee y busca en ficheros PDF: extrae texto completo o por página, obtiene " +
-               "metadatos del documento, lista páginas con preview, busca texto (literal o " +
-               "regex) con contexto, y compara el texto de dos PDF (diferencia línea a línea). " +
-               "Parámetro 'action': extract_text | extract_page | info | list_pages | " +
-               "search | compare. Para compare: 'path' (PDF A) y 'path_b' (PDF B), " +
-               "opcional 'max_diff_lines' y 'ignore_case'.";
+        return "Lee y busca en ficheros PDF (extract_text | extract_page | info | list_pages | " +
+               "search | compare), y genera PDFs: 'create' (PDF nativo desde secciones de " +
+               "texto, PDFBox), 'convert' (Office .docx/.xlsx/.doc/.xls a PDF vía LibreOffice " +
+               "headless, opcional) y 'available' (disponibilidad de create/convert). " +
+               "Para compare: 'path' (PDF A) y 'path_b' (PDF B), opcional 'max_diff_lines' " +
+               "y 'ignore_case'. Para create: 'output_path', 'title' (opcional) y 'sections' " +
+               "(array de {heading, lines}). Para convert: 'path' del documento Office, " +
+               "'output' (opcional) y 'timeout_ms' (opcional, máx. 120000).";
     }
 
     @Override
@@ -73,8 +132,9 @@ public class PdfTool implements Tool {
         Map<String, Object> props = new LinkedHashMap<>();
         props.put("action", Map.of(
             "type", "string",
-            "enum", List.of("extract_text", "extract_page", "info", "list_pages", "search", "compare"),
-            "description", "Operación a realizar"
+            "enum", List.of("extract_text", "extract_page", "info", "list_pages", "search", "compare",
+                "create", "convert", "available"),
+            "description", "Operación a realizar (lectura; create/convert/available: escritura generada)"
         ));
         props.put("path", Map.of(
             "type", "string",
@@ -116,33 +176,399 @@ public class PdfTool implements Tool {
             "type", "boolean",
             "description", "Comparar texto sin distinguir mayúsculas/minúsculas (para compare, por defecto true)"
         ));
+        // Acciones de generación (change add-pdf-create, design D2/D3):
+        props.put("output_path", Map.of(
+            "type", "string",
+            "description", "Ruta del PDF a generar (create)"
+        ));
+        props.put("title", Map.of(
+            "type", "string",
+            "description", "Título del documento, metadatos (create, opcional)"
+        ));
+        props.put("sections", Map.of(
+            "type", "array",
+            "description", "Secciones del PDF (create): array de objetos {'heading' (opcional), 'lines' (array de strings, no vacío)}"
+        ));
+        props.put("output", Map.of(
+            "type", "string",
+            "description", "Ruta del PDF resultante (convert, opcional; defecto: carpeta y basename del origen con .pdf)"
+        ));
+        props.put("timeout_ms", Map.of(
+            "type", "integer",
+            "description", "Límite de la conversión en ms (convert, por defecto 30000, máximo 120000)"
+        ));
 
         return Map.of(
             "type", "object",
             "properties", props,
-            "required", List.of("action", "path")
+            // 'path' solo es requerido para las acciones de lectura y para convert
+            // (las acciones de generación usan output_path / no requieren fichero).
+            "required", List.of("action")
         );
     }
 
     @Override
     public String execute(Map<String, Object> args) {
         String action = ToolArgs.requiredParam(args, "action");
-        String path   = ToolArgs.requiredParam(args, "path");
-
-        File file = new File(path);
-        if (!file.exists())  throw new RuntimeException("No existe el fichero: " + path);
-        if (!file.isFile())  throw new RuntimeException("No es un fichero: " + path);
-        if (!file.canRead()) throw new RuntimeException("Sin permiso de lectura: " + path);
-
         return switch (action) {
-            case "extract_text" -> extractText(file, args);
-            case "extract_page" -> extractPage(file, args);
-            case "info"         -> info(file);
-            case "list_pages"   -> listPages(file);
-            case "search"       -> search(file, args);
-            case "compare"      -> compare(args);
-            default -> throw new IllegalArgumentException("Acción desconocida: " + action);
+            case "create"    -> create(args);
+            case "convert"   -> convert(args);
+            case "available" -> available();
+            default -> {
+                // Línea base: 'path' requerido y legible para las acciones de
+                // lectura (y para acciones desconocidas, orden de fallos igual).
+                String path = ToolArgs.requiredParam(args, "path");
+                File file = new File(path);
+                if (!file.exists())  throw new RuntimeException("No existe el fichero: " + path);
+                if (!file.isFile())  throw new RuntimeException("No es un fichero: " + path);
+                if (!file.canRead()) throw new RuntimeException("Sin permiso de lectura: " + path);
+                yield switch (action) {
+                    case "extract_text" -> extractText(file, args);
+                    case "extract_page" -> extractPage(file, args);
+                    case "info"         -> info(file);
+                    case "list_pages"   -> listPages(file);
+                    case "search"       -> search(file, args);
+                    case "compare"      -> compare(args);
+                    default -> throw new IllegalArgumentException("Acción desconocida: " + action);
+                };
+            }
         };
+    }
+
+    // -------------------------------------------------------------------------
+    // create (change add-pdf-create, design D2)
+    // -------------------------------------------------------------------------
+
+    /** Línea a dibujar: texto + fuente (0 = título 18 pt, 1 = heading 14 pt, 2 = cuerpo 11 pt). */
+    private record CreateLine(String text, int kind) { }
+
+    /**
+     * create — genera un PDF nativo desde texto estructurado (design D2):
+     * 'output_path' obligatorio, 'title' opcional (metadatos) y 'sections'
+     * (array no vacío de {'heading' opcional, 'lines' no vacío}). A4, fuentes
+     * base 14, entrada total ≤ {@link #MAX_CREATE_CHARS}.
+     */
+    private String create(Map<String, Object> args) {
+        String outputPath = ToolArgs.requiredParam(args, "output_path");
+        String title = ToolArgs.optStr(args, "title");
+        if (!(args.get("sections") instanceof List<?> sections) || sections.isEmpty())
+            throw new IllegalArgumentException(
+                "create requiere 'sections' (array no vacío de secciones {heading, lines})");
+
+        List<CreateLine> lines = new ArrayList<>();
+        int total = 0;
+        if (title != null && !title.isBlank()) {
+            lines.add(new CreateLine(title.strip(), 0));
+            total += title.length();
+        }
+        for (Object so : sections) {
+            if (!(so instanceof Map<?, ?> sec))
+                throw new IllegalArgumentException(
+                    "create: cada sección debe ser un objeto {'heading' (opcional), 'lines' (array)}");
+            List<?> rawLines = sec.get("lines") instanceof List<?> l ? l : null;
+            if (rawLines == null || rawLines.isEmpty())
+                throw new IllegalArgumentException(
+                    "create: la sección no tiene 'lines' (array de strings, no vacío)");
+            Object headingObj = sec.get("heading");
+            String heading = headingObj == null ? null : headingObj.toString().strip();
+            if (heading != null && !heading.isEmpty()) {
+                lines.add(new CreateLine(heading, 1));
+                total += heading.length();
+            }
+            int sectionChars = 0;
+            for (Object lo : rawLines) {
+                String line = String.valueOf(lo).strip();
+                if (line.isEmpty()) continue;
+                lines.add(new CreateLine(line, 2));
+                total += line.length();
+                sectionChars += line.length();
+            }
+            if (sectionChars == 0)
+                throw new IllegalArgumentException(
+                    "create: la sección no tiene 'lines' con texto (array de strings, no vacío)");
+        }
+        if (total > MAX_CREATE_CHARS)
+            throw new IllegalArgumentException(
+                "create: la entrada supera el límite de " + MAX_CREATE_CHARS
+                + " caracteres (total: " + total + ")");
+
+        // Guardado atómico (design D5, patrón WordSaveAtomicityTest): escribir a
+        // <destino>.mcp_tmp en el mismo directorio y Files.move REPLACE_EXISTING;
+        // si falla, se limpia el temporal y el destino queda intacto.
+        Path dest = Path.of(outputPath).toAbsolutePath().normalize();
+        Path tmp = dest.resolveSibling(dest.getFileName() + ".mcp_tmp");
+        boolean moved = false;
+        try {
+            try (PDDocument doc = new PDDocument()) {
+                if (title != null && !title.isBlank())
+                    doc.getDocumentInformation().setTitle(title.strip());
+                renderCreate(doc, lines);
+                doc.save(tmp.toFile());
+            }
+            Files.move(tmp, dest, StandardCopyOption.REPLACE_EXISTING);
+            moved = true;
+        } catch (IOException e) {
+            throw new RuntimeException("Error generando el PDF: " + e.getMessage(), e);
+        } finally {
+            if (!moved) deleteQuietly(tmp); // fallo: sin residuo y destino intacto
+        }
+        return "PDF creado: " + dest + " (" + docPages(dest) + " página(s), "
+            + humanSize(destSize(dest)) + ")";
+    }
+
+    /** Borra un fichero sin ruido (limpieza de temporales; design D5). */
+    private static void deleteQuietly(Path p) {
+        try {
+            Files.deleteIfExists(p);
+        } catch (IOException ignore) {
+            // No crítico: el temporal queda como mucho como residuo del fallo.
+        }
+    }
+
+    /**
+     * Dibuja las líneas en páginas A4 (design D2): márgenes de 50 pt, reflow
+     * por palabras (anchos medidos con {@code PDFont.getStringWidth}) y salto
+     * de página cuando la línea siguiente no cabe bajo el margen inferior.
+     */
+    private static void renderCreate(PDDocument doc, List<CreateLine> lines) throws IOException {
+        float pageW = PDRectangle.A4.getWidth();
+        float pageH = PDRectangle.A4.getHeight();
+        float bottom = MARGIN_PT;
+        float usableWidth = pageW - 2 * MARGIN_PT;
+        float y = pageH - MARGIN_PT;
+
+        PDPage page = new PDPage(PDRectangle.A4);
+        doc.addPage(page);
+        PDPageContentStream cs = new PDPageContentStream(doc, page);
+        for (CreateLine line : lines) {
+            float size = line.kind() == 0 ? TITLE_SIZE : line.kind() == 1 ? HEADING_SIZE : BODY_SIZE;
+            PDFont font = FONTS.get(line.kind());
+            for (String visual : wrapLine(font, size, line.text(), usableWidth)) {
+                if (y - size < bottom) {
+                    cs.close();
+                    page = new PDPage(PDRectangle.A4);
+                    doc.addPage(page);
+                    cs = new PDPageContentStream(doc, page);
+                    y = pageH - MARGIN_PT;
+                }
+                cs.beginText();
+                cs.setFont(font, size);
+                cs.newLineAtOffset(MARGIN_PT, y - size);
+                cs.showText(visual);
+                cs.endText();
+                y -= size * 1.4f;
+            }
+        }
+        cs.close();
+    }
+
+    /**
+     * Reflow por palabras (design D2): divide el texto en líneas que caben en
+     * {@code widthPt}. Un término más ancho que la línea va solo (se desborda
+     * sin partirse; los textos de entrada no se rompen).
+     * (package-private para tests.)
+     */
+    static List<String> wrapLine(PDFont font, float size, String text, float widthPt)
+            throws IOException {
+        var out = new ArrayList<String>();
+        StringBuilder current = new StringBuilder();
+        for (String w : text.split(" ")) {
+            if (w.isEmpty()) continue;
+            String candidate = current.isEmpty() ? w : current + " " + w;
+            if (!current.isEmpty() && fontWidthPt(font, size, candidate) > widthPt) {
+                out.add(current.toString());
+                current = new StringBuilder(w);
+            } else {
+                current = new StringBuilder(candidate);
+            }
+        }
+        if (current.length() > 0 || out.isEmpty()) out.add(current.toString());
+        return out;
+    }
+
+    /** Ancho del texto en puntos para la fuente y tamaño dados (getStringWidth/1000). */
+    static float fontWidthPt(PDFont font, float size, String text) throws IOException {
+        return font.getStringWidth(text) * size / 1000f;
+    }
+
+    private static int docPages(Path f) {
+        try (PDDocument doc = Loader.loadPDF(f.toFile())) {
+            return doc.getNumberOfPages();
+        } catch (IOException e) {
+            return -1;
+        }
+    }
+
+    private static long destSize(Path f) {
+        try {
+            return Files.size(f);
+        } catch (IOException e) {
+            return 0;
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // convert (change add-pdf-create, design D3)
+    // -------------------------------------------------------------------------
+
+    /**
+     * convert — Office (.docx/.xlsx/.doc/.xls) a PDF vía LibreOffice headless
+     * (design D3/D5). Validaciones: extensión aceptada, origen existente,
+     * timeout_ms (defecto 30 000, máximo 120 000; por encima: error sin
+     * arrancar proceso) y convertidor disponible (sin él: error de instalación).
+     * Destino: 'output' o carpeta+basename del origen con .pdf.
+     */
+    private String convert(Map<String, Object> args) {
+        String srcPath = ToolArgs.requiredParam(args, "path");
+        File src = new File(srcPath);
+        if (!src.exists())  throw new IllegalArgumentException("No existe el fichero: " + srcPath);
+        if (!src.isFile())  throw new IllegalArgumentException("No es un fichero: " + srcPath);
+        String ext = extensionOf(src.getName());
+        if (!OFFICE_EXTS.contains(ext))
+            throw new IllegalArgumentException(
+                "Extensión no aceptada para convert: '." + ext
+                + "' (aceptadas: .docx, .xlsx, .doc, .xls)");
+        long timeoutMs = ToolArgs.intVal(args, "timeout_ms", (int) DEFAULT_CONVERT_TIMEOUT_MS);
+        if (timeoutMs < 1 || timeoutMs > MAX_CONVERT_TIMEOUT_MS)
+            throw new IllegalArgumentException(
+                "timeout_ms debe estar entre 1 y " + MAX_CONVERT_TIMEOUT_MS
+                + " ms (máximo 120 s) — recibido: " + timeoutMs);
+        if (!isSofficeAvailable())
+            throw new IllegalStateException(
+                "LibreOffice no está disponible para 'convert': instale LibreOffice y " +
+                "asegúrese de que 'soffice' esté en el PATH");
+
+        String outArg = ToolArgs.optStr(args, "output");
+        Path dest = (outArg != null && !outArg.isBlank())
+            ? Path.of(outArg).toAbsolutePath().normalize()
+            : src.toPath().toAbsolutePath().getParent()
+                .resolve(basenameOf(src.getName()) + ".pdf");
+
+        // --outdir temporal propio (limpieza en finally; design D3/D5): el PDF
+        // resultante se identifica como el único .pdf del outdir.
+        Path outdir = null;
+        try {
+            outdir = Files.createTempDirectory("pdf-convert-");
+            ExternalProcess.Result r = sofficeRunner.run(
+                List.of(SOFFICE_CMD, "--headless", "--convert-to", "pdf",
+                    "--outdir", outdir.toString(), srcPath),
+                timeoutMs);
+            if (r.timedOut()) {
+                throw new IllegalArgumentException("Timeout de conversión (" + timeoutMs
+                    + " ms): LibreOffice no terminó en el tiempo límite");
+            }
+            if (r.exitCode() != 0) {
+                String msg = (r.stderr().strip().isEmpty() ? r.stdout() : r.stderr()).strip();
+                throw new IllegalArgumentException(
+                    "La conversión falló (exit " + r.exitCode() + "): " + truncate(msg, 500));
+            }
+            List<Path> pdfs;
+            try (var stream = Files.list(outdir)) {
+                pdfs = stream.filter(p -> p.getFileName().toString()
+                        .toLowerCase(Locale.ROOT).endsWith(".pdf"))
+                    .toList();
+            }
+            if (pdfs.isEmpty())
+                throw new IllegalArgumentException("El convertidor no produjo ningún PDF ("
+                    + truncate(r.stdout().strip(), 200) + ")");
+            Path produced = pdfs.get(0);
+            Path tmp = dest.resolveSibling(dest.getFileName() + ".mcp_tmp");
+            boolean moved = false;
+            try {
+                Files.move(produced, tmp, StandardCopyOption.REPLACE_EXISTING);
+                Files.move(tmp, dest, StandardCopyOption.REPLACE_EXISTING);
+                moved = true;
+            } finally {
+                if (!moved) deleteQuietly(tmp); // fallo: sin residuo y destino intacto
+            }
+            return "PDF generado: " + dest + " (" + humanSize(destSize(dest)) + ")";
+        } catch (IOException e) {
+            throw new RuntimeException("Error convirtiendo a PDF: " + e.getMessage(), e);
+        } finally {
+            if (outdir != null) deleteDirRecursive(outdir);
+        }
+    }
+
+    /** Sondeo del convertidor vía seama (design D4): éxito de `soffice --headless --version`. */
+    private static boolean isSofficeAvailable() {
+        try {
+            return sofficeRunner.run(
+                List.of(SOFFICE_CMD, "--headless", "--version"), PROBE_TIMEOUT_MS).success();
+        } catch (Throwable t) {
+            return false; // binario ausente: ExternalProcess lanza IOException
+        }
+    }
+
+    /** Extensión en minúsculas (sin el punto; vacía si no hay). */
+    private static String extensionOf(String name) {
+        int dot = name.lastIndexOf('.');
+        if (dot < 0 || dot == name.length() - 1) return "";
+        return name.substring(dot + 1).toLowerCase(Locale.ROOT);
+    }
+
+    /** Nombre sin extensión (basename). */
+    private static String basenameOf(String name) {
+        int dot = name.lastIndexOf('.');
+        return dot > 0 ? name.substring(0, dot) : name;
+    }
+
+    /** Trunca un mensaje a n caracteres (design D3: salida del convertidor acotada). */
+    private static String truncate(String s, int n) {
+        return s.length() <= n ? s : s.substring(0, n) + "…";
+    }
+
+    /** Borra un árbol de ficheros sin ruido (limpieza del outdir; design D3). */
+    private static void deleteDirRecursive(Path dir) {
+        try (var stream = Files.walk(dir)) {
+            stream.sorted(java.util.Comparator.reverseOrder())
+                .forEach(p -> {
+                    try {
+                        Files.deleteIfExists(p);
+                    } catch (IOException ignore) {
+                        // No crítico: el directorio temporal queda como residuo.
+                    }
+                });
+        } catch (IOException ignore) {
+            // No crítico.
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // available (change add-pdf-create, design D4)
+    // -------------------------------------------------------------------------
+
+    /**
+     * available — disponibilidad de 'create' (PDFBox, siempre) y 'convert'
+     * (LibreOffice, sondeo {@code soffice --version} acotado; sin convertidor,
+     * error con la instrucción de instalación).
+     */
+    private String available() {
+        var sb = new StringBuilder();
+        sb.append("PDFBox (create): DISPONIBLE (embebido en el servidor)\n");
+        boolean ok = false;
+        String version = "";
+        try {
+            // Sondeo en modo headless: es el modo exacto en que 'convert' ejecuta
+            // el binario; sin --headless, soffice puede bloquearse en la UI
+            // (p. ej. primer arranque en Windows).
+            ExternalProcess.Result r = sofficeRunner.run(
+                List.of(SOFFICE_CMD, "--headless", "--version"), PROBE_TIMEOUT_MS);
+            ok = r.success();
+            if (ok) {
+                version = r.stdout().lines().findFirst().map(String::strip).orElse("");
+            }
+        } catch (Throwable t) {
+            ok = false; // binario ausente: ExternalProcess lanza IOException
+        }
+        if (!ok) {
+            throw new IllegalStateException(
+                "LibreOffice no está disponible para 'convert': instale LibreOffice y " +
+                "asegúrese de que 'soffice' esté en el PATH (la acción 'create' vía " +
+                "PDFBox sigue disponible)");
+        }
+        sb.append("LibreOffice (convert): DISPONIBLE")
+          .append(version.isEmpty() ? "" : " (" + version + ")");
+        return sb.toString().stripTrailing();
     }
 
     // -------------------------------------------------------------------------

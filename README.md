@@ -67,7 +67,7 @@ Get-Content req.jsonl -Encoding UTF8 | java -jar target\mcp-server.jar
 | `browser` | Chrome/Edge/Firefox vía WebDriver W3C: `start`, `close`, `status`, `open`, `back`, `forward`, `refresh`, `url`, `title`, `source`, `find`, `click`, `fill`, `text`, `attribute`, `screenshot`, `script`, `wait_for` |
 | `markdown` | `to_html`, `to_text`, `extract_toc`, `extract_links`, `summary` |
 | `sqlite` | `query`, `execute`, `list_tables`, `describe_table`, `list_databases` |
-| `pdf` | `extract_text`, `extract_page`, `info`, `list_pages`, `search` |
+| `pdf` | `extract_text`, `extract_page`, `info`, `list_pages`, `search`, `compare`, `create` (PDF nativo, `output_path`/`title`/`sections`), `convert` (Office a PDF, LibreOffice headless; `path`/`output`/`timeout_ms`), `available` |
 | `excel` | `list_sheets`, `read_sheet`, `read_range`, `cell_info`, `write_cell`, `write_range`, `create`, `info`, `find` |
 | `word` | `extract_text`, `info`, `list_sections`, `read_tables`, `search`, `replace_text`, `append_text`, `create` |
 | `ocr` | `image`, `pdf`, `available` (Tika Parser OCR delega en Tesseract; solo lectura) |

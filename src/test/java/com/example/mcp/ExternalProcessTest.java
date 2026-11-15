@@ -53,4 +53,19 @@ class ExternalProcessTest {
         assertThrows(IOException.class,
             () -> ExternalProcess.run(List.of("este-binario-no-existe-xyz"), 5_000, null));
     }
+
+    @Test
+    @DisplayName("stdin del hijo en EOF inmediato: un lector de stdin no cuelga (regresión soffice)")
+    void childStdinIsImmediateEof() throws IOException {
+        // powershell lee una línea de stdin: con entrada nula ReadLine() devuelve
+        // null al instante; con un pipe abierto (comportamiento anterior) colgaría
+        // hasta el timeout.
+        long t0 = System.nanoTime();
+        var r = ExternalProcess.run(List.of("powershell", "-NoProfile", "-Command",
+            "$s=[Console]::In.ReadLine(); 'fin ' + ($s -eq $null)"), 15_000, null);
+        long ms = (System.nanoTime() - t0) / 1_000_000;
+        assertTrue(r.success(), r.errorMessage());
+        assertTrue(r.stdout().contains("fin True"), "stdout: " + r.stdout());
+        assertTrue(ms < 10_000, "no debe esperar al stdin (" + ms + " ms)");
+    }
 }

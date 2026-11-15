@@ -18,6 +18,9 @@ import java.util.concurrent.TimeUnit;
  *   - stdout y stderr capturados por separado.
  *   - Decodificación UTF-8 explícita (lección D-04: mojibake con windows-1252).
  *   - Reporte del código de salida.
+ *   - stdin del hijo redirigido a entrada nula (EOF inmediato): un hijo que
+ *     lee stdin (p. ej. soffice en pipe) no cuelga esperando al usuario; el
+ *     servidor hereda el stdin del protocolo MCP, que nunca llega a EOF.
  *
  * No escribe en System.out (stdout es exclusivo del protocolo MCP).
  */
@@ -98,6 +101,10 @@ public class ExternalProcess {
         var pb = new ProcessBuilder(resolve(argv));
         if (workDir != null) pb.directory(new java.io.File(workDir));
         Process process = pb.start();
+        // stdin del hijo: EOF inmediato (cerrar el pipe tras el arranque).
+        // Evita cuelgues de hijos que leen stdin (p. ej. soffice): el stdin
+        // del servidor es el del protocolo MCP y nunca llegará a EOF.
+        process.getOutputStream().close();
         try {
             // Lectura concurrente de ambas salidas para evitar bloqueos por buffers.
             var stdoutTask = java.util.concurrent.ForkJoinPool.commonPool()

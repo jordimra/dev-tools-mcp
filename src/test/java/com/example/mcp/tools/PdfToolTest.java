@@ -23,7 +23,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Herramienta pdf (spec pdf). Tests de caracterización con fixtures PDF
  * sintéticos generados con PDFBox en @TempDir (DEC-6). La herramienta es de
- * solo lectura: no existe ninguna acción de escritura.
+ * lectura por defecto: la escritura queda restringida a create/convert
+ * (requirement «Solo lectura» modificado por add-pdf-create); los tests de
+ * esas acciones viven en PdfToolCreateTest/PdfToolConvertTest/PdfToolAvailableTest.
  */
 class PdfToolTest {
 
@@ -153,7 +155,7 @@ class PdfToolTest {
     }
 
     @Test
-    @DisplayName("solo lectura: el schema no incluye acciones de escritura")
+    @DisplayName("solo lectura: acciones de generación declaradas y sin edición de PDF existente")
     void soloLectura() {
         @SuppressWarnings("unchecked")
         Map<String, Object> props = (Map<String, Object>) tool.inputSchema().get("properties");
@@ -161,12 +163,18 @@ class PdfToolTest {
         Map<String, Object> action = (Map<String, Object>) props.get("action");
         @SuppressWarnings("unchecked")
         List<String> enum_ = (List<String>) action.get("enum");
+        // Requirement «Solo lectura» MODIFICADO (change add-pdf-create, DEC-P1):
+        // las únicas acciones de escritura son create/convert (y available);
+        // ninguna modifica un PDF existente.
         assertTrue(enum_.contains("extract_text"), enum_.toString());
         assertTrue(enum_.contains("search"), enum_.toString());
+        assertTrue(enum_.contains("create"), enum_.toString());
+        assertTrue(enum_.contains("convert"), enum_.toString());
+        assertTrue(enum_.contains("available"), enum_.toString());
         assertFalse(enum_.contains("write"), "no debe existir acción de escritura: " + enum_);
-        assertFalse(enum_.contains("create"), enum_.toString());
         assertFalse(enum_.contains("append"), enum_.toString());
-        assertFalse(enum_.contains("replace"), enum_.toString());
+        assertFalse(enum_.contains("replace"), "sin edición de PDF existente: " + enum_);
+        assertFalse(enum_.contains("edit"), enum_.toString());
     }
 
     @Test
