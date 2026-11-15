@@ -20,6 +20,8 @@ import java.util.Map;
  *   status — cambios del working tree; "sin cambios" si está limpio
  *   branch — list | create | switch
  *   stash  — list | push | pop | drop
+ *   add    — staging: 'paths' (git add -- paths) o all:true (git add -A)
+ *   commit — commit local (message de una línea), paths opcional (parcial)
  *
  * Errores claros: ruta no-repo (con la ruta), binario git ausente,
  * rama/stash inexistentes.
@@ -36,7 +38,8 @@ public class GitTool implements Tool {
     @Override
     public String description() {
         return "Git sobre repositorios locales: log (acotado), blame, diff, status, branch " +
-               "(list/create/switch) y stash (list/push/pop/drop). Parámetros 'action' y 'path' " +
+               "(list/create/switch), stash (list/push/pop/drop), add (staging: paths o all) " +
+               "y commit (message de una línea, paths opcional). Parámetros 'action' y 'path' " +
                "(directorio del repo).";
     }
 
@@ -46,7 +49,7 @@ public class GitTool implements Tool {
             "type", "object",
             "properties", new LinkedHashMap<>(Map.of(
                 "action",      Map.of("type", "string",
-                                      "enum", List.of("log", "blame", "diff", "status", "branch", "stash"),
+                                      "enum", List.of("log", "blame", "diff", "status", "branch", "stash", "add", "commit"),
                                       "description", "Operación a realizar"),
                 "path",        Map.of("type", "string", "description",
                                       "Directorio del repositorio (por defecto, el directorio del servidor)"),
@@ -59,7 +62,13 @@ public class GitTool implements Tool {
                                       "enum", List.of("list", "create", "switch", "push", "pop", "drop"),
                                       "description", "Suboperación (branch: list|create|switch; stash: list|push|pop|drop)"),
                 "name",        Map.of("type", "string", "description", "Nombre de rama (branch create/switch)"),
-                "message",     Map.of("type", "string", "description", "Mensaje del stash (stash push, opcional)"))),
+                "message",     Map.of("type", "string", "description",
+                                      "Mensaje (stash push, opcional; commit, obligatorio de una línea)"),
+                "paths",       Map.of("type", "array",
+                                      "items", Map.of("type", "string"),
+                                      "description", "Rutas relativas al repo (add: qué indexar; commit: commit parcial)"),
+                "all",         Map.of("type", "boolean", "description",
+                                      "Indexar todo el árbol (add: git add -A)"))),
             "required", List.of("action")
         );
     }
@@ -74,6 +83,8 @@ public class GitTool implements Tool {
             case "status" -> status(args);
             case "branch" -> branch(args);
             case "stash"  -> stash(args);
+            case "add"    -> add(args);
+            case "commit" -> commit(args);
             default -> throw new IllegalArgumentException("Acción desconocida: " + action);
         };
     }
@@ -190,6 +201,96 @@ public class GitTool implements Tool {
     private boolean stashListEmpty(Map<String, Object> args) {
         var r = git(List.of("stash", "list"), args);
         return r.stdout().strip().isEmpty();
+    }
+
+    /**
+     * add (staging, design DEC-G1): 'paths' → {@code git add -- paths} (prevalece
+     * sobre 'all'); 'all:true' → {@code git add -A}; sin ninguno → error con el
+     * uso (evita indexar el árbol entero por defecto). Respuesta: estado resultante
+     * vía {@code git status --porcelain} acotado (DEC-G2).
+     */
+    private String add(Map<String, Object> args) {
+        List<String> paths = ToolArgs.optStrList(args, "paths");
+        boolean all = ToolArgs.boolVal(args, "all");
+        List<String> cmd;
+        if (paths != null && !paths.isEmpty()) {
+            cmd = new ArrayList<>(List.of("add", "--"));
+            cmd.addAll(paths);
+        } else if (all) {
+            cmd = List.of("add", "-A");
+        } else {
+            throw new IllegalArgumentException(
+                "add requiere 'paths' (array de rutas a indexar) o 'all:true' (indexar todo el árbol)");
+        }
+        git(cmd, args);
+        return porcelainStatus(git(List.of("status", "--porcelain"), args).stdout());
+    }
+
+    /**
+     * commit (design DEC-G5/DEC-G6): {@code git commit -m msg} (el resumen
+     * por defecto incluye la línea shortstat; el flag --shortstat no existe
+     * en el git de este entorno) + {@code rev-parse HEAD} (hash completo).
+     * Índice vacío sin paths → error sugiriendo 'add' (precheck
+     * {@code diff --cached --quiet}, mismo patrón que 'stash pop'; sin
+     * --allow-empty).
+     */
+    private String commit(Map<String, Object> args) {
+        String message = ToolArgs.requiredStr(args, "message");
+        if (message.indexOf('\n') >= 0 || message.indexOf('\r') >= 0)
+            throw new IllegalArgumentException(
+                "El 'message' de commit debe ser de una línea (sin saltos de línea)");
+        List<String> paths = ToolArgs.optStrList(args, "paths");
+        // Índice vacío y sin paths: commit fallaría con "nothing to commit"
+        // (DEC-G6). Con paths hay commit parcial que bypassa el índice (DEC-G4).
+        if ((paths == null || paths.isEmpty()) && cachedClean(args))
+            throw new IllegalArgumentException(
+                "Nada que commitear: el índice está vacío — indexa cambios con la acción 'add'");
+        var cmd = new ArrayList<String>(List.of("commit", "-m", message));
+        if (paths != null && !paths.isEmpty()) {
+            cmd.add("--");
+            cmd.addAll(paths);
+        }
+        var r = git(cmd, args);
+        String hash = git(List.of("rev-parse", "HEAD"), args).stdout().strip();
+        String shortstat = r.stdout().lines()
+            .map(String::strip)
+            .filter(l -> l.matches(".*\\d+ files? changed.*"))
+            .findFirst()
+            .orElse("");
+        var sb = new StringBuilder("Commit ").append(hash).append('\n');
+        if (!shortstat.isEmpty()) sb.append(shortstat).append('\n');
+        return sb.toString();
+    }
+
+    /**
+     * Índice igual a HEAD (nada staged): {@code git diff --cached --quiet}
+     * responde exit 0. Se ejecuta fuera del helper genérico porque exit 1 es
+     * un resultado válido aquí (el helper lo trataría como fallo).
+     */
+    private boolean cachedClean(Map<String, Object> args) {
+        String repo = ToolArgs.optStr(args, "path");
+        var argv = new ArrayList<String>(List.of("git"));
+        if (repo != null) argv.addAll(List.of("-C", repo));
+        argv.addAll(List.of("diff", "--cached", "--quiet"));
+        try {
+            return ExternalProcess.run(argv, TIMEOUT_MS, null).success();
+        } catch (IOException e) {
+            throw new IllegalArgumentException("git no está disponible en el PATH: " + e.getMessage());
+        }
+    }
+
+    /** Estado porcelain acotado a MAX_ENTRIES_HARD con aviso de truncamiento (DEC-G2). */
+    private static String porcelainStatus(String stdout) {
+        var lines = new ArrayList<String>();
+        for (String l : stdout.split("\n", -1)) if (!l.isEmpty()) lines.add(l);
+        if (lines.isEmpty()) return "Sin cambios pendientes: índice y working tree limpios";
+        int shown = Math.min(lines.size(), MAX_ENTRIES_HARD);
+        var sb = new StringBuilder();
+        for (int i = 0; i < shown; i++) sb.append(lines.get(i)).append('\n');
+        if (lines.size() > shown)
+            sb.append("(estado truncado a ").append(MAX_ENTRIES_HARD)
+              .append(" entradas — límite alcanzado)\n");
+        return sb.toString();
     }
 
     // -------------------------------------------------------------------------

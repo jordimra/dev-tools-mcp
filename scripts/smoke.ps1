@@ -2,9 +2,9 @@
 #
 # Ejecuta el fat JAR con una sesion minima (initialize, notifications/initialized,
 # tools/list, tools/call echo, ping) y comprueba las salidas esperadas:
-# exit code 0, respuestas JSON-RPC correctas (32 herramientas con http y
-# browser.wait_for en inputSchema, echo, ping), cierre limpio en stderr y la
-# linea de log por peticion (D1).
+# exit code 0, respuestas JSON-RPC correctas (32 herramientas con http,
+# browser.wait_for y git add/commit en inputSchema, echo, ping), cierre
+# limpio en stderr y la linea de log por peticion (D1).
 #
 # Sin red, sin dependencias, idempotente. PowerShell 5.1+ (Windows).
 #
@@ -87,6 +87,7 @@ $toolCount = -1
 $toolNames = @()
 $httpEntry = $null
 $browserEntry = $null
+$gitEntry = $null
 foreach ($l in $stdoutLines) {
     try { $j = $l | ConvertFrom-Json } catch { continue }
     if ($j.result -and ($j.result.tools -is [Array])) {
@@ -94,6 +95,7 @@ foreach ($l in $stdoutLines) {
         $toolNames = @($j.result.tools | ForEach-Object { $_.name })
         $httpEntry = @($j.result.tools) | Where-Object { $_.name -eq "http" } | Select-Object -First 1
         $browserEntry = @($j.result.tools) | Where-Object { $_.name -eq "browser" } | Select-Object -First 1
+        $gitEntry = @($j.result.tools) | Where-Object { $_.name -eq "git" } | Select-Object -First 1
         break
     }
 }
@@ -113,6 +115,19 @@ if ($null -ne $browserEntry) {
         ($null -ne $props.target) -and ($null -ne $props.value) -and ($null -ne $props.negate)
 }
 Add-Check "inputSchema de browser incluye wait_for (target/value/negate)" $waitForInBrowser "acciones: $($actions -join ',')"
+
+# inputSchema de git (change add-git-write-operations): add/commit en el enum de
+# 'action' y propiedades paths/all/message.
+$gitWriteOk = $false
+$gitActions = @()
+if ($null -ne $gitEntry) {
+    $gprops = $gitEntry.inputSchema.properties
+    if ($null -ne $gprops.action -and ($gprops.action.enum -is [Array])) { $gitActions = @($gprops.action.enum) }
+    $gitWriteOk = (@($gitActions) -contains "add") -and
+        (@($gitActions) -contains "commit") -and
+        ($null -ne $gprops.paths) -and ($null -ne $gprops.all) -and ($null -ne $gprops.message)
+}
+Add-Check "inputSchema de git incluye add/commit (paths/all/message)" $gitWriteOk "acciones: $($gitActions -join ',')"
 
 Add-Check "tools/call echo devuelve 'smoke-ok'" $stdoutText.Contains("smoke-ok") $stdoutText
 

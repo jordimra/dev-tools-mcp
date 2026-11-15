@@ -56,7 +56,7 @@ Get-Content req.jsonl -Encoding UTF8 | java -jar target\mcp-server.jar
 | `diff` | `compare`, `patch`, `apply` (LCS) |
 | `template` | `render` (Mustache, subconjunto) |
 | `zip` | `create`, `list`, `extract` (zip-slip safe) |
-| `git` | `log`, `blame`, `diff`, `status`, `branch`, `stash` |
+| `git` | `log`, `blame`, `diff`, `status`, `branch`, `stash`, `add` (staging: `paths` o `all`), `commit` (`message` de una línea; `paths` opcional: commit parcial del contenido del working tree de esas rutas) |
 | `maven` | `run`, `pom`, `deps` |
 | `clipboard` | `get`, `set` |
 | `process` | `list`, `kill`, `ports` |
