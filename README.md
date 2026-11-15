@@ -11,6 +11,26 @@ offline contra repositorio local).
 - Maven (build offline: `mvn -o`; todas las dependencias están en el
   repositorio Maven local)
 - Windows-first (el código mantiene portabilidad Java)
+- Para la herramienta `browser`: navegadores Chrome/Edge/Firefox instalados
+  y sus drivers WebDriver (sección siguiente)
+
+## Drivers WebDriver (`browser`)
+
+El directorio `driver/` **no está versionado en git** (`.gitignore`); en un
+clone limpio no hay drivers y `browser` responde `isError:true` hasta
+instalarlos. Ejecutables necesarios (`.exe` en Windows), en el directorio
+`driver/` junto al workDir del servidor o en `PATH`:
+
+| Navegador | Driver | Origen |
+|-----------|--------|--------|
+| Chrome | `chromedriver` | [Chrome for Testing](https://googlechromelabs.github.io/chrome-for-testing/) — debe coincidir con la versión mayor del Chrome instalado |
+| Edge | `msedgedriver` | [Microsoft Edge WebDriver](https://developer.microsoft.com/en-us/microsoft-edge/tools/edgedriver/) — debe coincidir con la versión mayor de Edge instalado |
+| Firefox | `geckodriver` | [Releases de geckodriver (Mozilla)](https://github.com/mozilla/geckodriver/releases) |
+
+Orden de resolución (spec `openspec/specs/browser`): `driver_path` explícito
+en `start` → `driver/` junto al directorio de trabajo del servidor → `PATH`.
+Si no se resuelve, `start` responde `isError:true` listando las ubicaciones
+probadas.
 
 ## Construcción y pruebas
 
