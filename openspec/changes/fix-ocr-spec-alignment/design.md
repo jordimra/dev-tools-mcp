@@ -16,11 +16,16 @@
   otras herramientas (`shell` 300 s). Al excederlo: `isError:true` con
   «Timeout de OCR (120 s)».
 
-- **D3 — Seama de test (`ocrRunner`).** Campo `static volatile Function<List<String>,
-  ExternalProcess.Result> ocrRunner` (package-private, defecto
-  `ExternalProcess::run`) para que los tests verifiquen idioma/timeout/limpieza
-  sin requerir Tesseract instalado (convención: tests sin binarios externos,
-  sin red).
+- **D3 — Seama de test (`ocrRunner`).** Campo `static volatile OcrRunner ocrRunner`
+  (package-private) para que los tests verifiquen idioma/timeout/limpieza sin
+  requerir Tesseract instalado (convención: tests sin binarios externos,
+  sin red). Desviación aplicada respecto al diseño original
+  (`Function<List<String>, ExternalProcess.Result>`): se declara la interfaz
+  local `OcrRunner { Result run(List<String> argv, long timeoutMs) throws
+  IOException; }` porque `ExternalProcess.run` lanza `IOException` (incompatible
+  con `Function`) y el timeout es por llamada (120 s en el OCR, 10 s en el
+  sondeo de `--version`/`--list-langs`). Defecto: `(argv, ms) ->
+  ExternalProcess.run(argv, ms, null)`.
 
 - **D4 — Parsing de `--list-langs`.** `tesseract --list-langs` imprime una
   línea de cabecera («List of available languages…:») seguida de los códigos
