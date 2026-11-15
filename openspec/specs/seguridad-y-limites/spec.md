@@ -134,3 +134,25 @@ salida de la herramienta ocr».)
 #### Scenario: texto de elemento acotado
 - **WHEN** el texto visible de un elemento supera los 10 000 caracteres
 - **THEN** `text` devuelve el contenido acotado con un aviso del límite alcanzado
+
+### Requirement: Límite temporal del motor OCR
+El servidor SHALL limitar cada ejecución del motor OCR externo (`tesseract`) a 120 segundos: al exceder el límite, el proceso se terminará y la acción `image` o `pdf` responderá `isError:true` indicando el timeout, sin interrumpir el proceso del servidor. (Requirement nuevo — propuesta fix-ocr-spec-alignment; convención: límites por herramienta de esta spec y diagnóstico §4 R-06. La línea base ejecutaba `tesseract` con `waitFor()` sin timeout, `OcrTool.ocrReadImage`.)
+
+#### Scenario: el motor excede el tiempo límite
+- **WHEN** `tesseract` no termina en 120 segundos durante `image` o `pdf`
+- **THEN** el resultado es `isError:true` indicando el timeout de OCR y el servidor sigue sirviendo peticiones
+
+#### Scenario: limpieza del temporal
+- **WHEN** el OCR de una página de PDF completa (con éxito o con timeout)
+- **THEN** el PNG temporal de esa página no queda en el sistema de ficheros
+
+### Requirement: Registro de peticiones
+El servidor SHALL registrar en stderr, por cada `tools/call` atendido, el nombre de la herramienta, la duración en milisegundos y el resultado (éxito o error), sin escribir nada en stdout (canal exclusivo del protocolo, requirement «Canal stdout exclusivo»). (Requirement nuevo — propuesta add-request-logging-smoke; la línea base solo registraba los errores de herramienta en stderr, `ToolAdapter`.)
+
+#### Scenario: petición registrada en stderr
+- **WHEN** el cliente invoca `echo` con éxito
+- **THEN** stderr contiene una línea con el nombre de la herramienta, la duración en ms y el resultado, y stdout solo contiene la respuesta JSON-RPC
+
+#### Scenario: petición fallida registrada
+- **WHEN** la herramienta lanzada responde con error
+- **THEN** stderr registra la herramienta y el resultado de error (el mensaje ya se devuelve al cliente como `isError:true`)

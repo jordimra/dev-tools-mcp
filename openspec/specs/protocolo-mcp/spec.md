@@ -21,11 +21,11 @@ El servidor SHALL responder a `initialize` con `protocolVersion` igual a la vers
 - **THEN** el servidor responde con `protocolVersion:"2025-11-25"` (la máxima soportada)
 
 ### Requirement: Enumeración de herramientas
-El servidor SHALL exponer en `tools/list` las 30 herramientas registradas (`echo`, `system_info`, `file`, `shell`, `markdown`, `sqlite`, `pdf`, `excel`, `word`, `git`, `maven`, `clipboard`, `diff`, `csv`, `xml`, `json`, `properties`, `process`, `registry`, `service`, `datetime`, `encoding`, `hash`, `template`, `zip`, `ocr`, `disasm_com`, `cfg_com`, `annotate_dos_calls`, `string_scan`), cada una con `name`, `description` e `inputSchema`. (Línea base: diagnóstico §2.1, P-02; ampliación: propuesta add-tool-suite; ampliación: propuesta add-ocr-tool; ampliación: propuesta add-com-analysis-tools.)
+El servidor SHALL exponer en `tools/list` las 31 herramientas registradas (`echo`, `system_info`, `file`, `shell`, `markdown`, `sqlite`, `pdf`, `excel`, `word`, `git`, `maven`, `clipboard`, `diff`, `csv`, `xml`, `json`, `properties`, `process`, `registry`, `service`, `datetime`, `encoding`, `hash`, `template`, `zip`, `ocr`, `browser`, `disasm_com`, `cfg_com`, `annotate_dos_calls`, `string_scan`), cada una con `name`, `description` e `inputSchema`. (Línea base: diagnóstico §2.1, P-02; ampliación: propuesta add-tool-suite; ampliación: propuesta add-ocr-tool; ampliación: propuesta add-com-analysis-tools; ampliación: propuesta add-browser-control — requirement corregido por fix-protocolo-mcp-tools-list: el cambio add-browser-control añadió `browser` y actualizó el test de caracterización (31) sin sincronizar esta spec.)
 
 #### Scenario: tools/list tras el handshake
 - **WHEN** el cliente envía `tools/list`
-- **THEN** el resultado contiene un array `tools` con las 30 herramientas y su `inputSchema` (JSON Schema del objeto de argumentos)
+- **THEN** el resultado contiene un array `tools` con las 31 herramientas y su `inputSchema` (JSON Schema del objeto de argumentos)
 
 ### Requirement: Ping de salud
 El servidor SHALL responder a `ping` con un resultado vacío `{}`.
@@ -96,15 +96,15 @@ El servidor SHALL terminar de forma limpa (código de salida 0) cuando stdin alc
 - **THEN** el proceso termina con código 0 y stderr contiene "[MCP] Servidor finalizado."
 
 ### Requirement: Gateo de operaciones tras el handshake
-El servidor SHALL procesar `ping`, `tools/list` y `tools/call` únicamente tras el handshake completo (`initialize` + `notifications/initialized`); antes no devolverá respuesta de éxito para esas peticiones. `initialize` no está sujeta al gateo. (Fuente: requirement nuevo declarado en la propuesta migrate-to-official-mcp-sdk; sesión del SDK 2.1.0 verificada. Línea base, diagnóstico §2.1: sin gateo.)
+El servidor SHALL procesar `ping`, `tools/list` y `tools/call` únicamente tras el handshake completo (`initialize` + `notifications/initialized`); antes no devolverá respuesta de éxito para esas peticiones. `initialize` no está sujeta al gateo. (Fuente: requirement nuevo declarado en la propuesta migrate-to-official-mcp-sdk; sesión del SDK 2.1.0 verificada. Línea base, diagnóstico §2.1: sin gateo. Recuento actualizado por fix-protocolo-mcp-tools-list: 31 herramientas.)
 
 #### Scenario: tools/list antes del handshake
 - **WHEN** el cliente envía `tools/list` sin haber enviado antes `initialize` ni `notifications/initialized`
 - **THEN** el servidor no devuelve un resultado que contenga la lista de herramientas
 
 #### Scenario: tools/list tras el handshake completo
-- **WHEN** el cliente envía `initialize`, luego `notifications/initialized` y luego `tools/list`
-- **THEN** el resultado contiene el array `tools` con las 30 herramientas y su `inputSchema`
+- **WHEN** el cliente completa el handshake y envía `tools/list`
+- **THEN** el resultado contiene el array `tools` con las 31 herramientas y su `inputSchema`
 
 #### Scenario: ping tras el handshake completo
 - **WHEN** el cliente completa el handshake y envía `{"id":1,"method":"ping"}`
