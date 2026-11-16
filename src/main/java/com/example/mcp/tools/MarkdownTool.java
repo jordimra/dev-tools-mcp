@@ -1,6 +1,12 @@
 package com.example.mcp.tools;
 
 import com.example.mcp.Tool;
+import com.example.mcp.markdown.MarkdownBlock;
+import com.example.mcp.markdown.MarkdownBlockParser;
+import com.example.mcp.pdf.MarkdownPdfRenderer;
+import com.example.mcp.pdf.PdfLayout;
+
+import org.apache.pdfbox.pdmodel.PDDocument;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -15,6 +21,7 @@ import java.util.regex.*;
  * Operaciones ("action"):
  *   to_html       — convierte Markdown a HTML completo
  *   to_text       — convierte Markdown a texto plano (strips de sintaxis)
+ *   to_pdf        — exporta a PDF nativo formateado (PDFBox; change add-markdown-to-pdf)
  *   extract_toc   — extrae la tabla de contenidos (headings)
  *   extract_links — extrae todos los enlaces del documento
  *   summary       — devuelve el primer párrafo + estadísticas básicas
@@ -28,9 +35,11 @@ public class MarkdownTool implements Tool {
 
     @Override
     public String description() {
-        return "Procesa Markdown: convierte a HTML o texto plano, extrae tabla de contenidos, " +
-               "lista enlaces, o genera un resumen. Parámetro 'action': " +
-               "to_html | to_text | extract_toc | extract_links | summary.";
+        return "Procesa Markdown: convierte a HTML, texto plano o PDF nativo formateado, " +
+               "extrae tabla de contenidos, lista enlaces, o genera un resumen. Parámetro 'action': " +
+               "to_html | to_text | to_pdf | extract_toc | extract_links | summary. " +
+               "Para to_pdf: 'output_path' (opcional; defecto: carpeta y basename del origen con .pdf) " +
+               "y 'title' (opcional, metadatos del PDF).";
     }
 
     @Override
@@ -39,13 +48,15 @@ public class MarkdownTool implements Tool {
             "type", "object",
             "properties", Map.of(
                 "action",  Map.of("type", "string",
-                    "enum", List.of("to_html","to_text","extract_toc","extract_links","summary")),
+                    "enum", List.of("to_html","to_text","to_pdf","extract_toc","extract_links","summary")),
                 "content", Map.of("type", "string",
                     "description", "Texto Markdown a procesar"),
                 "path",    Map.of("type", "string",
                     "description", "Ruta a un fichero .md (alternativa a 'content')"),
                 "title",   Map.of("type", "string",
-                    "description", "Título del documento HTML (solo para to_html)")
+                    "description", "Título del documento (to_html: <title>; to_pdf: metadatos)"),
+                "output_path", Map.of("type", "string",
+                    "description", "Ruta del PDF a generar (solo para to_pdf; opcional)")
             ),
             "required", List.of("action")
         );
@@ -58,6 +69,7 @@ public class MarkdownTool implements Tool {
         return switch (action) {
             case "to_html"       -> toHtml(md, (String) args.get("title"));
             case "to_text"       -> toText(md);
+            case "to_pdf"        -> toPdf(md, args);
             case "extract_toc"   -> extractToc(md);
             case "extract_links" -> extractLinks(md);
             case "summary"       -> summary(md);
@@ -254,6 +266,61 @@ public class MarkdownTool implements Tool {
     private String escHtml(String s) {
         return s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;")
                 .replace("\"","&quot;").replace("'","&#39;");
+    }
+
+    // -------------------------------------------------------------------------
+    // to_pdf (change add-markdown-to-pdf, DEC-M2..M6)
+    // -------------------------------------------------------------------------
+
+    /** Límite de entrada de to_pdf, igual que pdf create (DEC-M4). */
+    static final int MAX_PDF_CHARS = 200_000;
+
+    /**
+     * to_pdf — genera un PDF nativo con el contenido formateado (DEC-M1/M2):
+     * origen por 'content'/'path', destino por 'output_path' o carpeta del
+     * origen + basename + '.pdf'; entrada ≤ {@link #MAX_PDF_CHARS}; guardado
+     * atómico vía {@link PdfLayout#saveAtomic} (DEC-M5).
+     */
+    private String toPdf(String md, Map<String, Object> args) {
+        if (md.length() > MAX_PDF_CHARS)
+            throw new IllegalArgumentException(
+                "to_pdf: el documento supera el límite de 200 000 caracteres");
+        Path dest = destToPdf(args);
+        String title = (String) args.get("title");
+        List<MarkdownBlock> blocks = MarkdownBlockParser.parse(md);
+        int pages;
+        try (PDDocument doc = new PDDocument()) {
+            if (title != null && !title.isBlank())
+                doc.getDocumentInformation().setTitle(title.strip());
+            pages = MarkdownPdfRenderer.render(doc, blocks); // DEC-M6
+            PdfLayout.saveAtomic(doc, dest); // guardado atómico (DEC-M5)
+        } catch (IOException e) {
+            throw new RuntimeException("Error generando el PDF: " + e.getMessage(), e);
+        }
+        return "PDF creado: " + dest + " (" + pages + " página(s))";
+    }
+
+    /**
+     * Destino de to_pdf (DEC-M3): 'output_path' si se indica; con entrada por
+     * 'path', carpeta del origen + basename + '.pdf'; con entrada solo por
+     * 'content' y sin 'output_path', error indicando el parámetro faltante.
+     */
+    private static Path destToPdf(Map<String, Object> args) {
+        Object out = args.get("output_path");
+        if (out != null && !out.toString().isBlank())
+            return Path.of(out.toString()).toAbsolutePath().normalize();
+        Object path = args.get("path");
+        if (path == null)
+            throw new IllegalArgumentException(
+                "to_pdf con 'content' requiere 'output_path'");
+        Path src = Path.of(path.toString()).toAbsolutePath().normalize();
+        return src.getParent().resolve(basenameOf(src.getFileName().toString()) + ".pdf");
+    }
+
+    /** Nombre de fichero sin extensión (patrón de pdf convert). */
+    private static String basenameOf(String name) {
+        int dot = name.lastIndexOf('.');
+        return dot > 0 ? name.substring(0, dot) : name;
     }
 
     // -------------------------------------------------------------------------

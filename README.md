@@ -87,7 +87,7 @@ Get-Content req.jsonl -Encoding UTF8 | java -jar target\dev-tools-mcp.jar
 | `shell` | `cmd`, `powershell`, `run` (con timeout y captura de stderr) |
 | `browser` | Chrome/Edge/Firefox vía WebDriver W3C: `start`, `close`, `status`, `open`, `back`, `forward`, `refresh`, `url`, `title`, `source`, `find`, `click`, `fill`, `text`, `attribute`, `screenshot`, `script`, `wait_for` |
 | `http` | `request`, `download` (HTTP no interactivo; JDK `java.net.http`) |
-| `markdown` | `to_html`, `to_text`, `extract_toc`, `extract_links`, `summary` |
+| `markdown` | `to_html`, `to_text`, `to_pdf` (MD a PDF nativo formateado vía PDFBox; `content`/`path`, `output_path` opcional — defecto: carpeta y basename del origen con `.pdf` — y `title` opcional), `extract_toc`, `extract_links`, `summary` |
 | `sqlite` | `query`, `execute`, `list_tables`, `describe_table`, `list_databases` |
 | `pdf` | `extract_text`, `extract_page`, `info`, `list_pages`, `search`, `compare`, `create` (PDF nativo, `output_path`/`title`/`sections`), `convert` (Office a PDF, LibreOffice headless; `path`/`output`/`timeout_ms`), `available` |
 | `excel` | `list_sheets`, `read_sheet`, `read_range`, `cell_info`, `write_cell`, `write_range`, `create`, `info`, `find` |

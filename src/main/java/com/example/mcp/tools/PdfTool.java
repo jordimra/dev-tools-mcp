@@ -3,6 +3,7 @@ package com.example.mcp.tools;
 import com.example.mcp.ExternalProcess;
 import com.example.mcp.Tool;
 import com.example.mcp.ToolArgs;
+import com.example.mcp.pdf.PdfLayout;
 
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -292,25 +293,19 @@ public class PdfTool implements Tool {
                 "create: la entrada supera el límite de " + MAX_CREATE_CHARS
                 + " caracteres (total: " + total + ")");
 
-        // Guardado atómico (design D5, patrón WordSaveAtomicityTest): escribir a
-        // <destino>.mcp_tmp en el mismo directorio y Files.move REPLACE_EXISTING;
-        // si falla, se limpia el temporal y el destino queda intacto.
+        // Guardado atómico (design D5, patrón WordSaveAtomicityTest; DEC-M5/M7):
+        // <destino>.mcp_tmp + REPLACE_EXISTING; si falla, se limpia el temporal
+        // y el destino queda intacto.
         Path dest = Path.of(outputPath).toAbsolutePath().normalize();
-        Path tmp = dest.resolveSibling(dest.getFileName() + ".mcp_tmp");
-        boolean moved = false;
         try {
             try (PDDocument doc = new PDDocument()) {
                 if (title != null && !title.isBlank())
                     doc.getDocumentInformation().setTitle(title.strip());
                 renderCreate(doc, lines);
-                doc.save(tmp.toFile());
+                PdfLayout.saveAtomic(doc, dest);
             }
-            Files.move(tmp, dest, StandardCopyOption.REPLACE_EXISTING);
-            moved = true;
         } catch (IOException e) {
             throw new RuntimeException("Error generando el PDF: " + e.getMessage(), e);
-        } finally {
-            if (!moved) deleteQuietly(tmp); // fallo: sin residuo y destino intacto
         }
         return "PDF creado: " + dest + " (" + docPages(dest) + " página(s), "
             + humanSize(destSize(dest)) + ")";
@@ -343,7 +338,7 @@ public class PdfTool implements Tool {
         for (CreateLine line : lines) {
             float size = line.kind() == 0 ? TITLE_SIZE : line.kind() == 1 ? HEADING_SIZE : BODY_SIZE;
             PDFont font = FONTS.get(line.kind());
-            for (String visual : wrapLine(font, size, line.text(), usableWidth)) {
+            for (String visual : PdfLayout.wrap(font, size, line.text(), usableWidth)) {
                 if (y - size < bottom) {
                     cs.close();
                     page = new PDPage(PDRectangle.A4);
@@ -363,32 +358,18 @@ public class PdfTool implements Tool {
     }
 
     /**
-     * Reflow por palabras (design D2): divide el texto en líneas que caben en
-     * {@code widthPt}. Un término más ancho que la línea va solo (se desborda
-     * sin partirse; los textos de entrada no se rompen).
-     * (package-private para tests.)
+     * Reflow por palabras (design D2): delega en {@link PdfLayout#wrap}
+     * (DEC-M7). Se conserva la delegación package-private para los tests de
+     * caracterización existentes.
      */
     static List<String> wrapLine(PDFont font, float size, String text, float widthPt)
             throws IOException {
-        var out = new ArrayList<String>();
-        StringBuilder current = new StringBuilder();
-        for (String w : text.split(" ")) {
-            if (w.isEmpty()) continue;
-            String candidate = current.isEmpty() ? w : current + " " + w;
-            if (!current.isEmpty() && fontWidthPt(font, size, candidate) > widthPt) {
-                out.add(current.toString());
-                current = new StringBuilder(w);
-            } else {
-                current = new StringBuilder(candidate);
-            }
-        }
-        if (current.length() > 0 || out.isEmpty()) out.add(current.toString());
-        return out;
+        return PdfLayout.wrap(font, size, text, widthPt);
     }
 
-    /** Ancho del texto en puntos para la fuente y tamaño dados (getStringWidth/1000). */
+    /** Ancho del texto en puntos (delega en {@link PdfLayout#textWidth}, DEC-M7). */
     static float fontWidthPt(PDFont font, float size, String text) throws IOException {
-        return font.getStringWidth(text) * size / 1000f;
+        return PdfLayout.textWidth(font, size, text);
     }
 
     private static int docPages(Path f) {
