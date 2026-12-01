@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
@@ -151,6 +152,37 @@ class ExcelToolTest {
 
         String vacio = tool.execute(Map.of("action", "read_range", "path", f.toString(), "range", "A5:B6"));
         assertTrue(vacio.contains("(sin datos en este rango)"), vacio);
+    }
+
+    @Test
+    @DisplayName("read_sheet: columna inicial vacía → tabla sin error de formateo (regresión %-0s)")
+    void readSheetColumnaVacia() {
+        Path f = tmp.resolve("colvacia.xlsx");
+        tool.execute(Map.of("action", "create", "path", f.toString(),
+                "values", Arrays.asList(
+                        Arrays.asList(null, "colB1"),
+                        Arrays.asList(null, "colB2"))));
+        String out = tool.execute(Map.of("action", "read_sheet", "path", f.toString()));
+        assertTrue(out.contains("Hoja: Hoja1"), out);
+        assertTrue(out.contains("colB1"), out);
+        assertTrue(out.contains("colB2"), out);
+        assertFalse(out.contains("%-0s"), "debe devolver la tabla, no el error de formateo: " + out);
+    }
+
+    @Test
+    @DisplayName("read_range: columna interior vacía → tabla sin error de formateo (regresión %-0s)")
+    void readRangeColumnaVacia() {
+        Path f = tmp.resolve("rangovacio.xlsx");
+        tool.execute(Map.of("action", "create", "path", f.toString(),
+                "values", Arrays.asList(
+                        Arrays.asList("a1", null, "c1"),
+                        Arrays.asList("a2", null, "c2"),
+                        Arrays.asList("a3", null, "c3"))));
+        String out = tool.execute(Map.of("action", "read_range", "path", f.toString(), "range", "A1:C3"));
+        assertTrue(out.contains("Rango: A1:C3"), out);
+        assertTrue(out.contains("a1"), out);
+        assertTrue(out.contains("c3"), out);
+        assertFalse(out.contains("%-0s"), "debe devolver la tabla, no el error de formateo: " + out);
     }
 
     @Test

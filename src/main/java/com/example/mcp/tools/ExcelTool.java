@@ -706,7 +706,10 @@ public class ExcelTool implements Tool {
             for (int c = 0; c < cols; c++) {
                 String val = c < row.size() ? row.get(c) : "";
                 if (val.length() > 40) val = val.substring(0, 37) + "...";
-                sb.append(String.format("%-" + widths[c] + "s", val));
+                // Ancho mínimo 1: una columna completamente vacía (ancho 0)
+                // generaría la spec Java inválida "%-0s" (MissingFormatWidthException).
+                int w = Math.max(1, widths[c]);
+                sb.append(String.format("%-" + w + "s", val));
                 if (c < cols - 1) sb.append("  ");
             }
             sb.append("\n");
